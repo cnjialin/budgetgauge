@@ -303,6 +303,99 @@ if (history && document.body.classList.contains('water-record-view')) {
 const settings = document.querySelector('#settingsPage');
 if (settings) {
   scrollTitle(settings,settings.querySelector('h2'),document.querySelector('#settingsBack'));
+  const detailHeaders = new Map();
+  document.querySelectorAll('.water-settings-detail').forEach(page => {
+    const title = page.querySelector('h2');
+    const back = page.querySelector('.settings-detail-back');
+    detailHeaders.set(page, {title, back, paint: scrollTitle(page, title, back)});
+  });
+  let detailFlight;
+
+  function stopDetailFlight() {
+    if (!detailFlight) return;
+    detailFlight.animations.forEach(animation => animation.cancel());
+    detailFlight.source.classList.remove('settings-detail-source');
+    settings.parentElement.classList.remove('settings-detail-transferring');
+    detailFlight = null;
+  }
+
+  function detailTitlePosition(node) {
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return {
+      left: rect.left,
+      top: rect.top,
+      size: parseFloat(style.fontSize) * rect.height / parseFloat(style.lineHeight)
+    };
+  }
+
+  function settingsDetailTransition(page, source, open, animate = true) {
+    const header = detailHeaders.get(page);
+    if (!source || !header || !animate || reduce.matches || document.hidden) {
+      stopDetailFlight();
+      return;
+    }
+    if (detailFlight) {
+      if (detailFlight.open !== open) {
+        detailFlight.open = open;
+        detailFlight.animations.forEach(animation => animation.reverse());
+      }
+    } else {
+      const {title, back, paint} = header;
+      paint();
+      const from = detailTitlePosition(source);
+      const to = detailTitlePosition(title);
+      if (!from.size || !to.size) return;
+      const stage = settings.parentElement;
+      // Animate the real heading so its final frame matches the resting text.
+      const headingScale = Number(getComputedStyle(title).scale) || 1;
+      const titleFrames = [
+        {translate: `${from.left - to.left}px ${from.top - to.top}px`, scale: String(headingScale * from.size / to.size)},
+        {translate: '0 0', scale: String(headingScale)}
+      ];
+
+      const content = page.querySelector('.settings-detail-body');
+      const footer = page.querySelector('.sms-rule-footer');
+      const headerBottom = title.closest('.water-scroll-heading').getBoundingClientRect().bottom;
+      const visibleTop = Math.max(content.getBoundingClientRect().top, headerBottom);
+      const distance = Math.max(0, stage.getBoundingClientRect().bottom - visibleTop) + 8;
+      const contentFrames = [
+        {transform: `translate3d(0,${distance}px,0)`},
+        {transform: 'translate3d(0,0,0)'}
+      ];
+      const duration = 520;
+      const morphEase = 'cubic-bezier(.42,0,.25,1)';
+      const transitions = [
+        [title, titleFrames],
+        [settings, [{opacity: 1}, {opacity: 0, offset: .58}, {opacity: 0}]],
+        [back, [{opacity: 0}, {opacity: 0, offset: .3}, {opacity: Number(getComputedStyle(back).opacity)}]],
+        [content, contentFrames]
+      ];
+      if (footer) transitions.push([footer, contentFrames]);
+      stage.classList.add('settings-detail-transferring');
+      source.classList.add('settings-detail-source');
+      const animations = transitions.map(([node, frames]) => {
+        const animation = node.animate(frames, {duration, easing: morphEase, fill: 'both'});
+        if (!open) {
+          animation.currentTime = duration;
+          animation.reverse();
+        }
+        return animation;
+      });
+      detailFlight = {animations, open, source};
+    }
+
+    const current = detailFlight;
+    return Promise.allSettled(current.animations.map(animation => animation.finished)).then(() => {
+      if (detailFlight === current && current.open === open) stopDetailFlight();
+    });
+  }
+
+  if (detailHeaders.size) {
+    reduce.addEventListener('change', stopDetailFlight);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stopDetailFlight(); });
+    addEventListener('resize', stopDetailFlight);
+  }
   let entryProgress=0;
   const paintSettings=()=>{
     const p=reduce.matches?1:entryProgress;
@@ -314,7 +407,15 @@ if (settings) {
     });
     maskHeadingContent(settings,settings.querySelector('.water-scroll-heading'));
   };
-  window.WaterMotion={settingsProgress(p){if(p===entryProgress)return;entryProgress=p;paintSettings();}};
+  window.WaterMotion = {
+    settingsProgress(p) {
+      if (p === entryProgress) return;
+      entryProgress = p;
+      paintSettings();
+    },
+    settingsDetailTransition,
+    get settingsDetailInFlight() { return !!detailFlight; }
+  };
   reduce.addEventListener('change',paintSettings);
   addEventListener('resize',paintSettings);
   for (const page of [document.querySelector('#loginPage')]) {

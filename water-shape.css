@@ -1,0 +1,32 @@
+/* Continuous corners for the current app's rounded rectangular surfaces. */
+:root {
+  --water-panel-radius: 24px;
+  --water-token-radius: 10px;
+}
+
+.sms-rule-section,
+.sms-rule-chip,
+#openCategories,
+.water-record-view :is(
+  .expense-card, .settings-card, .theme-option, .category-settings-row, .category-settings-add,
+  .stats-empty-state,
+  .expense-field input, .record-field input, .expense-datetime-trigger, .datetime-picker-card,
+  .time-wheel-shell, .datetime-picker-actions .expense-btn, .category-add-field input,
+  .category-add-card .expense-btn
+),
+.water-record-view .time-wheel-shell::before {
+  corner-shape: squircle;
+}
+
+/* Low, wide history rows need a softer curve than settings cards. */
+.water-page-view :is(.history-item, .history-day-detail-row, .history-day-detail-empty, .history-empty) {
+  corner-shape: superellipse(1.25);
+}
+
+.water-page-view .history-item-month {
+  border-radius: 20px;
+}
+
+.water-page-view :is(.history-day-detail-row, .history-day-detail-empty) {
+  border-radius: 16px;
+}

@@ -10,9 +10,19 @@
   background:#fff;
 }
 .water-heading-title-slot { height:calc(var(--page-heading-size,26px) * 1.35 * (1 - .23 * var(--heading-progress))); }
-#settingsPage.water-collapsing-page, #loginPage.water-collapsing-page,
+#settingsPage.water-collapsing-page, #loginPage.water-collapsing-page, .water-settings-detail.water-collapsing-page,
 .water-page-view #historyModal.water-collapsing-page { padding-top:0; overflow-anchor:none; }
-#settingsPage .water-scroll-heading, #loginPage .water-scroll-heading { background:transparent; }
+#settingsPage .water-scroll-heading, #loginPage .water-scroll-heading, .water-settings-detail .water-scroll-heading { background:transparent; }
+main.settings-detail-open #settingsPage { opacity:0; pointer-events:none; }
+main.settings-detail-transferring .water-settings-detail { overflow-y:hidden; }
+main.settings-detail-transferring .water-settings-detail, main.settings-detail-transferring .water-settings-detail * { pointer-events:none; }
+main.settings-detail-transferring .sms-rule-section::before {
+  opacity:0; -webkit-backdrop-filter:none; backdrop-filter:none; transition:none;
+}
+main.settings-detail-transferring #settingsPage { will-change:opacity; }
+main.settings-detail-transferring :is(.settings-detail-body, .sms-rule-footer) { will-change:transform; }
+main.settings-detail-transferring .settings-detail-source { visibility:hidden; }
+main.settings-detail-transferring .water-settings-detail h2 { will-change:translate,scale; }
 .water-scroll-heading h2, .water-page-view .water-scroll-heading #historyModalTitle {
   margin:0!important; transform-origin:left top; background:transparent; position:relative; top:auto;
 }
@@ -32,7 +42,7 @@ main > section button:active, .water-record-view button:active { scale:.96; }
 .water-page-view #historyModal .history-item-month.is-expanded { border-color:#555; }
 .water-page-view .history-row-pending { clip-path:inset(0 0 100% 0); }
 @media(prefers-reduced-motion:reduce) {
-  main *, .water-record-view *, .water-record-view *::before, .water-record-view *::after {
+  main *, main .sms-rule-section::before, .water-record-view *, .water-record-view *::before, .water-record-view *::after {
     animation-duration:.001ms!important; animation-delay:0ms!important;
     transition-duration:.001ms!important; scroll-behavior:auto!important;
   }

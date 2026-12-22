@@ -50,3 +50,7 @@ android/*.keystore
 # Local previews, packaged test builds and chat attachments
 outputs/
 .codex-remote-attachments/
+/.local-tools/
+/water-demo-android/.gradle/
+/water-demo-android/build/
+/water-demo-android/local.properties

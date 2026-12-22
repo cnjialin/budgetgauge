@@ -67,6 +67,7 @@ export function installSky() {
   let canvasComposite=null,simulatedComposite=null;
   const wanted=()=>enabled||solarEnabled||galaxyEnabled;
   let rotation=null,targetRotation=null,lastDraw=0;
+  let orientationPaused=false,orientationResumedAt=-Infinity;
   let lastSnapshot='';
   const smoothedMatrix=new Float64Array(9),correctedMatrix=new Float64Array(9);
   let location=null,declination=0,lastEpoch=0,watch=null,generation=0,sensorTimeout=0;
@@ -98,6 +99,7 @@ export function installSky() {
   }
   function stop() {
     active=false;generation++;matrix=null;rotation=targetRotation=null;lastDraw=0;lastSnapshot='';clearTimeout(sensorTimeout);
+    orientationPaused=false;orientationResumedAt=-Infinity;
     removeEventListener('watersky',receive);removeEventListener('deviceorientationabsolute',receive);removeEventListener('deviceorientation',receive);
     native?.setSkyEnabled?.(false);
     if(watch!==null){navigator.geolocation?.clearWatch(watch);watch=null;}
@@ -179,6 +181,7 @@ export function installSky() {
   document.addEventListener('visibilitychange',visibility);
   addEventListener('waterforeground',e=>{foreground=e.detail.active;if(foreground)start();else stop();});
   window.WaterRealSky={get enabled(){return wanted();},get starsEnabled(){return enabled;},
+    pauseOrientation(){if(lastDraw)orientationPaused=true;},
     drawSimulated(ctx,width,height,paint,waterPoints,outsideColor){
       if(!simulatedComposite)simulatedComposite=new SkyCanvasComposite();
       paint(simulatedComposite.begin(width,height));
@@ -197,8 +200,18 @@ export function installSky() {
     }
     if(!matrix){if(!enabled)fallback?.();return;}
     const now=Date.now();
-    const frameTime=performance.now(),dt=lastDraw?Math.min(.05,(frameTime-lastDraw)/1000):1/60;lastDraw=frameTime;
-    let m=interpolateRotation(rotation,targetRotation,1-Math.exp(-dt/.008),smoothedMatrix);
+    const frameTime=performance.now();
+    let dt=lastDraw?Math.min(.05,(frameTime-lastDraw)/1000):1/60;
+    lastDraw=frameTime;
+    if(orientationPaused){
+      orientationPaused=false;
+      orientationResumedAt=frameTime;
+      dt=0;
+    }
+    // Start at the last drawn pose, then regain normal tracking over one second.
+    const recovery=Math.max(0,1-(frameTime-orientationResumedAt)/1000);
+    const response=.008+.82*recovery**2;
+    let m=interpolateRotation(rotation,targetRotation,1-Math.exp(-dt/response),smoothedMatrix);
     if(nativeMatrix&&declination){const c=Math.cos(declination*RAD),s=Math.sin(declination*RAD);correctedMatrix.set(m);for(let i=0;i<3;i++){correctedMatrix[i]=c*m[i]+s*m[i+3];correctedMatrix[i+3]=-s*m[i]+c*m[i+3];}m=correctedMatrix;}
     const angle=(screen.orientation?.angle??window.orientation??0)*RAD;
     if(solarEnabled&&!solarUnavailable){

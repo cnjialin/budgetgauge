@@ -15,7 +15,17 @@ await drag(height*.7,-height*.3);assert(Math.abs((await page.evaluate(()=>gestur
 await drag(height*.7,-height*.1);await release();assert.equal((await page.evaluate(()=>gestureProbe())).settingsProgress,0);assert.equal((await page.evaluate(()=>gestureProbe())).state,'water');
 // Touch return keeps native scrolling inside the page, and follows a drag at its edge.
 await page.locator('#water').focus();await page.keyboard.press('ArrowUp');await page.waitForTimeout(650);
-await page.evaluate(()=>{const el=document.querySelector('#settingsPage');el.scrollTop=0;const fire=(type,y)=>{const e=new Event(type,{bubbles:true,cancelable:true});Object.defineProperty(e,'touches',{value:type==='touchend'?[]:[{clientX:innerWidth-12,clientY:y}]});el.dispatchEvent(e);};fire('touchstart',100);fire('touchmove',250);window.finishTouch=()=>fire('touchend',250);});await page.waitForTimeout(150);
+await page.evaluate(()=>{
+  document.querySelector('#settingsPage').scrollTop=0;
+  const title=document.querySelector('[data-settings-page="categories"] span');
+  const {x,y}=title.getBoundingClientRect();
+  const fire=(type,delta)=>{
+    const event=new Event(type,{bubbles:true,cancelable:true});
+    Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{clientX:x+8,clientY:y+delta}]});
+    title.dispatchEvent(event);
+  };
+  fire('touchstart',0);fire('touchmove',150);window.finishTouch=()=>fire('touchend',150);
+});await page.waitForTimeout(150);
 assert(Math.abs((await page.evaluate(()=>gestureProbe())).settingsProgress-(1-150/height))<.01);
 await page.evaluate(()=>finishTouch());await page.waitForTimeout(650);assert.deepEqual(errors,[]);console.log('PASS vertical follow, return, cancellation and touch',width,height);await page.close();
 }

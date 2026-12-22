@@ -13,8 +13,17 @@ android {
         applicationId 'com.codex.waterdemo'
         minSdk 24
         targetSdk 36
-        versionCode 21005
-        versionName '2.1.5'
+        versionCode 21006
+        versionName '2.1.6'
+        manifestPlaceholders = [appLabel: '水滴记']
+    }
+    buildTypes {
+        debug {
+            if (providers.gradleProperty('waterSmsTest').isPresent()) {
+                applicationIdSuffix '.smstest'
+                manifestPlaceholders = [appLabel: '水滴记·短信测试']
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -5,11 +5,12 @@ import { build } from 'esbuild';
 // one offline document, with only the isolated preview adapter and theme applied.
 const result = await build({ entryPoints: ['script.js'], bundle: true, write: false,
   format: 'iife', minify: true, target: ['chrome100'], define: { 'import.meta.env': '{}' } });
-const [markup, css, baseTheme, v3Theme, shellTheme] = await Promise.all([
+const [markup, css, baseTheme, v3Theme, shapeTheme] = await Promise.all([
   fs.readFile('index.html', 'utf8'), fs.readFile('styles.css', 'utf8'), fs.readFile('water-record.css', 'utf8'),
-  fs.readFile('water-motion.css', 'utf8'), fs.readFile('water-motion.css', 'utf8'),
+  fs.readFile('water-motion.css', 'utf8'), fs.readFile('water-shape.css', 'utf8'),
 ]);
-const theme = baseTheme + '\n' + v3Theme;
+const shellTheme = [shapeTheme, v3Theme].join('\n');
+const theme = [baseTheme, shellTheme].join('\n');
 const motion = await build({entryPoints:['water-v3-motion.js'],bundle:true,write:false,format:'iife',minify:true,target:['chrome100']});
 const motionScript = `<script id="v3Motion">${motion.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`;
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');

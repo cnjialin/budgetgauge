@@ -40,6 +40,18 @@ const open=()=>{const before=messages.filter(m=>m.action==='open').length;nodes[
 send('ready');open();
 assert(env.waterBack()===true);tick(40);assert(env.probe().state==='water'&&env.probe().drops===0,'System Back must cancel without a drop');
 assert(env.waterBack()===false,'Home returns control to Android');
+open();
+env.waterOpenSmsExpense('1;invalid');
+env.waterOpenSmsExpense('128.50');
+const beforeSms=messages.filter(m=>m.action==='open').length;
+tick(20);
+assert(messages.filter(m=>m.action==='open').length===beforeSms,'A reminder must preserve an open draft');
+send('cancel');
+tick(100);
+const smsOpen=messages.filter(m=>m.action==='open');
+assert(smsOpen.length===beforeSms+1 && smsOpen.at(-1).amount==='128.50','Reminder prefills its amount once the draft closes');
+assert(!store.has('water-demo-records'),'Opening a reminder must not create a record');
+send('cancel');tick(40);
 env.settingsTest.open();tick(40);assert(env.waterBack()===true);tick(40);assert(env.probe().settingsProgress===0);
 open();
 nodes['#water'].handlers.click();assert(env.probe().state==='black','Background must not dismiss editor');

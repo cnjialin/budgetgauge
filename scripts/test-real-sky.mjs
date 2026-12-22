@@ -75,5 +75,53 @@ assert.equal(pulls,1,'Background does not pull sensors');
 listener.get('waterforeground')({detail:{active:true}});assert(listener.has('watersky'));
 nodes.realSkyToggle.checked=false;nodes.realSkyToggle.change();window.WaterRealSky.draw(ctx,390,844);assert.equal(clockCalls,1);assert(!listener.has('watersky'));assert.equal(nativeCalls.at(-1),false);
 assert.equal(pulls,1,'Off does not pull sensors');
+
+// Reproduce a settings transition with no draws while the native sensor moves.
+const performanceDescriptor=Object.getOwnPropertyDescriptor(globalThis,'performance');
+let frameTime=1000;
+Object.defineProperty(globalThis,'performance',{configurable:true,value:{now:()=>frameTime}});
+const drawStars=SkyRenderer.prototype.draw;
+let paintedRotation;
+SkyRenderer.prototype.draw=function(ctx,matrix){paintedRotation=Array.from(matrix);};
+try {
+  let heading=0;
+  const pose=()=>orientationMatrix(heading,0,0);
+  window.WaterSensors.getSkyRotation=()=>JSON.stringify(pose());
+  nodes.realSkyToggle.checked=true;nodes.realSkyToggle.change();
+  const drawFrame=(elapsed=16)=>{frameTime+=elapsed;window.WaterRealSky.draw(ctx,390,844);};
+  const expectPose=expected=>expected.forEach((v,i)=>near(v,paintedRotation[i]));
+  drawFrame();
+  window.WaterRealSky.pauseOrientation();
+  drawFrame(520);
+  expectPose(pose());
+
+  window.WaterRealSky.pauseOrientation();
+  heading=90;
+  window.WaterRealSky.pauseOrientation();
+  drawFrame(520);
+  expectPose(orientationMatrix(0,0,0));
+  drawFrame();
+  const firstStep=Math.atan2(paintedRotation[3],paintedRotation[0]);
+  assert(firstStep>0&&firstStep<Math.PI/10,'First step moves smoothly toward the new pose');
+
+  const intermediatePose=paintedRotation;
+  window.WaterRealSky.pauseOrientation();
+  heading=135;
+  drawFrame(520);
+  expectPose(intermediatePose);
+  for(let i=0;i<6;i++)drawFrame();
+  heading=120;
+  for(let i=0;i<25;i++)drawFrame();
+  assert(paintedRotation[0]>orientationMatrix(110,0,0)[0],'Recovery is still visible after about 500 ms');
+  for(let i=0;i<45;i++)drawFrame();
+  expectPose(pose());
+  heading=130;
+  drawFrame();
+  assert(paintedRotation[0]<orientationMatrix(128,0,0)[0],'Normal low-latency tracking resumes');
+} finally {
+  nodes.realSkyToggle.checked=false;nodes.realSkyToggle.change();
+  SkyRenderer.prototype.draw=drawStars;
+  Object.defineProperty(globalThis,'performance',performanceDescriptor);
+}
 Date.now=oldNow;
-console.log('PASS: real positions, cached projection equivalence, rotation continuity/orthogonality, batched fills, lazy catalog, off/background shutdown');
+console.log('PASS: real positions, cached projection, rotation continuity, settings transition recovery, batched fills and sensor lifecycle');

@@ -660,7 +660,12 @@ async function initialize() {
         syncViewportMetrics();
         closeExpenseModal({ waterInternal: true, render: false, focus: false });
         closeQuickExpenseEntry({ render: false });
-        openQuickExpenseEntry();
+        const amount = event.data.amount;
+        if (typeof amount === "string" && /^[0-9]{1,8}\.[0-9]{2}$/.test(amount) && Number(amount) > 0) {
+          openExpenseModal({ initialAmount: Number(amount) });
+        } else {
+          openQuickExpenseEntry();
+        }
       }
       if (event.data.action === "save-result") {
         waterSavePending = false;

@@ -24,7 +24,7 @@ const today = new Date(), previousMonth = new Date(today.getFullYear(), today.ge
 store.set('water-demo-records',JSON.stringify([{amount:12.3,time:today.toISOString()},{amount:.2,time:today.toISOString()},{amount:99,time:previousMonth.toISOString()}]));
 vm.runInNewContext(source.replace('  requestAnimationFrame(frame);\n})();',
   '  requestAnimationFrame(frame);\n globalThis.amountProbe=()=>monthAmountMotion;globalThis.settingsTest={open:openSettings,close:closeSettings};globalThis.probe=()=>({settingsProgress,state:entry.state,count,drops:drops.length,target,base,monthlyQuota});\n})();'),env);
-assert(nodes['#monthAmount'].textContent==='¥12.50','Monthly total must exclude other months and sum cents');
+assert(nodes['#monthAmount'].textContent==='¥0.00','Launch amount starts rolling from zero');
 assert(env.probe().monthlyQuota===8000);
 assert(Math.abs(env.probe().base-844*(1-12.5/8000))<.001,'Water volume must match spending divided by quota');
 store.set('water-demo-records',JSON.stringify([{amount:4000,time:today.toISOString()}]));events.focus();

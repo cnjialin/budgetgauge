@@ -5,6 +5,10 @@
 
 ## 当前开发入口
 
+### 2.1.5 首页金额滚动
+
+冷启动或从后台回到首页时，金额从 0 滚动到当前月消费。水体直接显示当前水位，保留日常水面波动、重力反馈和记账后的水位变化。
+
 ### 2.1.4 历史明细与竖屏更新
 
 日期卡片统一从左侧依次滑入；选中日期平滑上移，其他日期卡片依次向下移出视野，具体明细上下展开。整个切换约半秒，明细页只保留选中日期与当天消费。Android 主页面锁定竖屏。展开明细后的左右滑动、页面返回按钮及 Android 返回键先回到日期列表，再次返回才退出历史页面。验证：`test-history-back.cjs`、`test-history-motion.cjs`。
@@ -29,20 +33,18 @@
 
 历史列表在侧页圆形显露达到约 55% 时即开始逐行展开，与页面转场重叠；转场完成不会重新播放，避免先打开空页再展开列表。数据刷新仍在转场完成后应用，避免拖动过程中重建列表。验证：`node water-demo-android/test-history-entry.cjs`。
 
-验证：`node water-demo-android/test-v3.cjs` 检查原 UI 与保留动效，另运行 `check-layout.cjs`、`test-record.cjs` 和 `test-browse.cjs`。`outputs/v3-preview/` 中早期改版截图和视频已过时，不代表恢复后的 UI。覆盖安装包固定为 `outputs/water-demo.apk`；本次作为小更新发布 `2.1.4` / `21004`，未升级到 3.0。
-
-截至 2026-10-10：
+验证：`node water-demo-android/test-v3.cjs` 检查原 UI 与保留动效，另运行 `check-layout.cjs`、`test-record.cjs` 和 `test-browse.cjs`。`outputs/v3-preview/` 中早期改版截图和视频已过时，不代表恢复后的 UI。覆盖安装包固定为 `outputs/water-demo.apk`。
 
 | 项目 | 新版水滴记 | 旧版额度舱 |
 | --- | --- | --- |
 | Android 工程 | `water-demo-android/` | `android/`（Capacitor） |
 | applicationId | `com.codex.waterdemo` | `com.codex.budgetgauge` |
-| Android 版本 | `2.1.2`，versionCode `21002` | `0.3.1` |
+| Android 版本 | `2.1.5`，versionCode `21005` | `0.3.1` |
 | 主页面 | `public/water-demo.html` | `index.html` |
 | 安装包交付 | `outputs/water-demo.apk` | 原有发布流程 |
 
 新版虽然目录名仍带 `demo`，但已经是当前持续开发和交付的独立 App。
-新版首次以 `v2.0.0` 发布，当前根目录 `package.json` 与新版 APK 的版本统一为 `2.1.4`（安装序号递增为 `21004`，可覆盖此前 `2.1.3` 安装包）。
+新版首次以 `v2.0.0` 发布，当前根目录 `package.json` 与新版 APK 的版本统一为 `2.1.5`（安装序号 `21005`，使用相同签名可覆盖 `2.1.4`）。
 2.0.4 默认分类新增餐饮首项“家庭”和公共交通后的“电动车”。本地仍是旧默认分类时自动使用新默认列表，手动定制过的分类保留。
 旧版 Android 工程仍保留 `0.3.1`，不要使用旧版版本同步脚本更新新版。
 设置页“检查更新”仅在点击时查询 GitHub 最新正式 Release，对比当前安装版本；下载资产固定为 `water-demo.apk`，避免下载旧版安装包。
@@ -104,6 +106,8 @@ Android 原生方向感应与水体重力开关独立，使用旋转向量及磁
 
 ## 新会话如何继续开发
 
+换电脑时，克隆仓库并在项目根目录运行 `npm ci`。打包新版水滴记需要本机的 JDK、Android SDK Platform 36 和 Build Tools 36.1.0，SDK 路径写入 `water-demo-android/local.properties`。首次构建需要联网下载 Gradle 依赖，打包命令先去掉 `--offline`。若要发布可覆盖旧版的 APK，请通过安全渠道迁移水滴记现有的签名密钥。当前构建使用原开发机的 `~/.android/debug.keystore`，密钥文件须保存在仓库外。
+
 1. 先读 `AGENTS.md`，执行 `git status --short` 和 `git log -5 --oneline`。保留现有未提交改动。
 2. 默认修改新版。主页面和动画主要在 `public/water-demo.html`；记账、历史、统计等嵌入页面主要在 `script.js` 与 `water-record.css`。
 3. `script.js` 同时服务新旧版。修改新版时优先沿用 `isWaterRecordView`、`isWaterPageView` 等适配分支，避免误改旧版。
@@ -116,7 +120,6 @@ Android 原生方向感应与水体重力开关独立，使用旋转向量及磁
 
 当前工作区的实现可能领先于最近一次提交，不能只用 Git 提交说明判断完成状态。
 最近基线提交：`3221703`（独立水滴记），`bee167e`（星点与大额消费标记）。
-后续的前台恢复动画和金额滚动时长调整，在编写本文时仍位于未提交改动中；接手时以实际 `git status` 为准。
 
 ## 生成与交付
 

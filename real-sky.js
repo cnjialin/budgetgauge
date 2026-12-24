@@ -67,6 +67,7 @@ export function installSky() {
   let canvasComposite=null,simulatedComposite=null;
   const wanted=()=>enabled||solarEnabled||galaxyEnabled;
   let rotation=null,targetRotation=null,lastDraw=0;
+  let jumpPending=false,catchingUp=false;
   let orientationPaused=false,orientationResumedAt=-Infinity;
   let lastSnapshot='';
   const smoothedMatrix=new Float64Array(9),correctedMatrix=new Float64Array(9);
@@ -99,6 +100,7 @@ export function installSky() {
   }
   function stop() {
     active=false;generation++;matrix=null;rotation=targetRotation=null;lastDraw=0;lastSnapshot='';clearTimeout(sensorTimeout);
+    jumpPending=catchingUp=false;
     orientationPaused=false;orientationResumedAt=-Infinity;
     removeEventListener('watersky',receive);removeEventListener('deviceorientationabsolute',receive);removeEventListener('deviceorientation',receive);
     native?.setSkyEnabled?.(false);
@@ -189,7 +191,7 @@ export function installSky() {
     },
     get simulatedEnabled(){return simulatedEnabled;},
     get outsideEnabled(){return outsideEnabled;},
-    get solarEnabled(){return solarEnabled;},get galaxyEnabled(){return galaxyEnabled;},draw(ctx,width,height,fallback,waterPoints,outsideColor){
+    get solarEnabled(){return solarEnabled;},get galaxyEnabled(){return galaxyEnabled;},draw(ctx,width,height,fallback,waterPoints,outsideColor,lens){
     if(!active||!location){if(!enabled)fallback?.();return;}
     // Pull at the moment of drawing: native push messages can be a frame late.
     if(native?.getSkyRotation){
@@ -201,17 +203,37 @@ export function installSky() {
     if(!matrix){if(!enabled)fallback?.();return;}
     const now=Date.now();
     const frameTime=performance.now();
-    let dt=lastDraw?Math.min(.05,(frameTime-lastDraw)/1000):1/60;
+    const elapsed=lastDraw?(frameTime-lastDraw)/1000:1/60;
+    let dt=Math.min(.05,elapsed);
     lastDraw=frameTime;
     if(orientationPaused){
       orientationPaused=false;
+      jumpPending=catchingUp=false;
       orientationResumedAt=frameTime;
       dt=0;
     }
     // Start at the last drawn pose, then regain normal tracking over one second.
     const recovery=Math.max(0,1-(frameTime-orientationResumedAt)/1000);
     const response=.008+.82*recovery**2;
-    let m=interpolateRotation(rotation,targetRotation,1-Math.exp(-dt/response),smoothedMatrix);
+    let amount=1-Math.exp(-dt/response);
+    // Preserve ordinary tracking and the existing settings transition. A
+    // single bad compass sample must not swing the whole sky for one frame.
+    if(recovery===0){
+      let dot=0;
+      for(let i=0;i<4;i++)dot+=rotation[i]*targetRotation[i];
+      const gap=2*Math.acos(Math.min(1,Math.abs(dot)));
+      if(gap<2*RAD)catchingUp=false;
+      if(!catchingUp&&elapsed>.08&&gap>3*RAD)catchingUp=true;
+      if(!catchingUp&&gap>12*RAD){
+        if(!jumpPending){jumpPending=true;amount=0;}
+        else{jumpPending=false;catchingUp=true;}
+      }else jumpPending=false;
+      if(catchingUp){
+        const step=Math.min(dt,.02);
+        amount=Math.min(1-Math.exp(-step/.065),240*RAD*step/gap);
+      }
+    }
+    let m=interpolateRotation(rotation,targetRotation,amount,smoothedMatrix);
     if(nativeMatrix&&declination){const c=Math.cos(declination*RAD),s=Math.sin(declination*RAD);correctedMatrix.set(m);for(let i=0;i<3;i++){correctedMatrix[i]=c*m[i]+s*m[i+3];correctedMatrix[i+3]=-s*m[i]+c*m[i+3];}m=correctedMatrix;}
     const angle=(screen.orientation?.angle??window.orientation??0)*RAD;
     if(solarEnabled&&!solarUnavailable){
@@ -221,7 +243,7 @@ export function installSky() {
     if(!gpuUnavailable){
       try{
         if(!gpuScene)gpuScene=new SkyGPUScene();
-        if(gpuScene.draw(ctx,m,angle,width,height,now,location,rows,enabled,galaxyEnabled,solarEnabled?solar:null,fallback,waterPoints,outsideColor))return;
+        if(gpuScene.draw(ctx,m,angle,width,height,now,location,rows,enabled,galaxyEnabled,solarEnabled?solar:null,fallback,waterPoints,outsideColor,lens))return;
       }catch{gpuScene?.dispose();gpuScene=null;gpuUnavailable=true;}
     }
     const outputCtx=ctx;

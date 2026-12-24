@@ -118,6 +118,18 @@ try {
   heading=130;
   drawFrame();
   assert(paintedRotation[0]<orientationMatrix(128,0,0)[0],'Normal low-latency tracking resumes');
+  const yaw=()=>Math.atan2(paintedRotation[3],paintedRotation[0])*180/Math.PI;
+  const beforeJump=yaw();
+  heading=165;drawFrame();near(yaw(),beforeJump);
+  heading=131;drawFrame();assert(Math.abs(yaw()-131)<1,'Ignore a one-frame heading spike');
+  heading=170;drawFrame();const oldYaw=yaw();
+  drawFrame();assert(yaw()>oldYaw&&yaw()-oldYaw<5,'Sustained heading corrections are gradual');
+  for(let i=0;i<50;i++)drawFrame();
+  expectPose(pose());
+  heading=182;drawFrame(180);
+  assert(yaw()>170&&yaw()<175,'A rendering stall must not snap across the angle wrap');
+  for(let i=0;i<50;i++)drawFrame();
+  expectPose(pose());
 } finally {
   nodes.realSkyToggle.checked=false;nodes.realSkyToggle.change();
   SkyRenderer.prototype.draw=drawStars;

@@ -1,3 +1,4 @@
+import {buildSphere} from './sky-lens-cube.js';
 import {GPUStarRenderer} from './sky-stars-gpu.js';
 import {GalaxyRenderer} from './sky-galaxy.js';
 import {project} from './sky-math.js';
@@ -21,7 +22,7 @@ void main(){
   float halo=.08*sqrt(appearance.z)*exp(-pow(max(0.,d-radius)/(radius*.3),2.));
   a=core*(.09+.91*lit)+(1.-core)*halo;
  }else{
-  float blur=appearance.y>.5?radius*.35:3.5;
+  float blur=appearance.y>.5?radius*.35:radius;
   float strength=appearance.y>.5?.16:.22;
   float glow=strength*exp(-pow(max(0.,d-radius)/blur,2.));a=core+(1.-core)*glow;
  }
@@ -39,13 +40,16 @@ class GPUSolarLayer{
   this.attributes=[['position',2,0],['color',3,8],['style',4,20],['opacity',1,36]].map(([name,size,offset])=>[gl.getAttribLocation(this.program,name),size,offset]);
   this.ratio=gl.getUniformLocation(this.program,'pixelRatio');
  }
- draw(solar,m,angle,width,height){
+ draw(solar,m,angle,width,height,discScale=1,planetScale=null){
   if(!solar?.bodies.length||solar.bodies.length!==solar.vectors.length)return;
   let count=0;
   for(let i=0;i<solar.bodies.length;i++){
    const body=solar.bodies[i],v=solar.vectors[i],point=project(v,m,angle,width,height);if(!point)continue;
    const sun=body.body==='Sun',moon=body.body==='Moon',depth=-(v[0]*m[2]+v[1]*m[5]+v[2]*m[8]);
-   const radius=sun||moon?solarDiscRadius(body.body,body.distance,width,height,depth)*12:3.5;
+   // Cube faces have a different focal length. Convert the fixed 7px
+   // planet diameter to an angular size before projecting it onto a face.
+   const radius=sun||moon?solarDiscRadius(body.body,body.distance,width,height,depth)*12*discScale:
+    3.5*(planetScale===null?1:planetScale/depth);
    const rgb=parseInt(COLORS[body.body].slice(1),16),rotation=moon?brightLimbAngle(v,solar.vectors[0],m,angle):0;
    this.data.set([point[0]*2/width-1,1-point[1]*2/height,((rgb>>16)&255)/255,((rgb>>8)&255)/255,(rgb&255)/255,
     radius,moon?2:sun?1:0,body.phase,rotation,sun||moon?1:Math.max(.65,Math.min(1,Math.pow(10,-.13*(body.magnitude-1))))],count++*10);
@@ -68,13 +72,16 @@ export class SkyGPUScene{
   this.onLost=e=>{e.preventDefault();this.lost=true;};
   // Lost-context objects have already been invalidated; do not delete them
   // against the restored context. Recreate the solar program lazily.
-  this.onRestored=()=>{this.solar=null;this.composite=null;this.targetFramebuffer=null;this.lost=false;};
+  this.onRestored=()=>{this.cube=null;this.cubeFailed=false;this.solar=null;this.composite=null;this.targetFramebuffer=null;this.lost=false;};
   this.canvas.addEventListener('webglcontextlost',this.onLost);this.canvas.addEventListener('webglcontextrestored',this.onRestored);
  }
- draw(ctx,m,angle,width,height,time,location,rows,starsEnabled,galaxyEnabled,solar,fallback,waterPoints,outsideColor){
+ draw(ctx,m,angle,width,height,time,location,rows,starsEnabled,galaxyEnabled,solar,fallback,waterPoints,outsideColor,lens){
   if(this.disposed||this.lost||this.gl.isContextLost())return false;
   const gl=this.gl,ratio=Math.min(2,globalThis.devicePixelRatio||1),w=Math.round(width*ratio),h=Math.round(height*ratio);
   if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
+  // With outside stars off the caller clips to the water. Use a full mask
+  // during lensing so the same texture pass can still bend the original sky.
+  if(lens&&!waterPoints&&this.hasStencil)waterPoints=[{x:0,y:height},{x:0,y:0},{x:width,y:0},{x:width,y:height}];
   if(waterPoints){
    if(!this.hasStencil)throw new Error('Sky stencil unavailable');
    if(!this.composite)this.composite=new SkyWaterComposite(gl);
@@ -89,12 +96,33 @@ export class SkyGPUScene{
   }else{this.stars?.dispose();this.stars=null;fallback?.();}
   if(solar){if(!this.solar)this.solar=new GPUSolarLayer(this);this.solar.draw(solar,m,angle,width,height);}
   else if(this.solar){this.solar.dispose();this.solar=null;}
-  if(waterPoints)this.composite.finish(waterPoints,width,height,outsideColor);
+  // Keep the cache in local horizon coordinates. Turning the phone only
+  // changes the camera matrix. Rebuild stale sky data between gestures.
+  if(this.cube&&(this.cubeStars!==this.stars||this.cubeGalaxy!==this.galaxy||
+      this.cubeSolar!==this.solar||this.cubeShort!==Math.min(w,h)||this.cubeLat!==location.lat||this.cubeLon!==location.lon||
+      (!lens&&Math.abs(time-this.cubeTime)>30000))){
+   gl.deleteTexture(this.cube);this.cube=null;
+  }
+  if(lens?.sphere&&waterPoints){
+   if(!this.cube&&!this.cubeFailed&&(!galaxyEnabled||this.galaxy.ready)){
+    try{
+     this.cube=buildSphere(this,time,location,ratio,solar);
+     this.cubeStars=this.stars;this.cubeGalaxy=this.galaxy;this.cubeSolar=this.solar;
+     this.cubeShort=Math.min(w,h);this.cubeLat=location.lat;this.cubeLon=location.lon;this.cubeTime=time;
+    }catch(error){this.cubeFailed=true;console.warn('Sky cube unavailable',error);}
+   }
+   const c=Math.cos(angle),s=Math.sin(angle);
+   const camera=[0,3,6].map(i=>m[i]*c+m[i+1]*s)
+     .concat([0,3,6].map(i=>m[i+1]*c-m[i]*s),[-m[2],-m[5],-m[8]]);
+   lens={...lens,camera,sphere:!!this.cube};
+  }
+  if(waterPoints)this.composite.finish(waterPoints,width,height,outsideColor,lens,this.cube);
   ctx.drawImage(this.canvas,0,0,width,height);return true;
  }
  dispose(){
   if(this.disposed)return;this.disposed=true;
   this.canvas.removeEventListener('webglcontextlost',this.onLost);this.canvas.removeEventListener('webglcontextrestored',this.onRestored);
+  if(this.cube)this.gl.deleteTexture(this.cube);
   this.stars?.dispose();this.galaxy?.dispose();this.solar?.dispose();this.composite?.dispose();this.gl.getExtension('WEBGL_lose_context')?.loseContext();this.canvas.width=this.canvas.height=1;
  }
 }

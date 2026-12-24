@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水滴记 · 引力透镜调试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 29% 48%,#172541,#090e19 65%);color:#eef3ff;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;min-height:100vh;display:grid;place-items:center;color-scheme:dark}
+main{display:flex;align-items:center;gap:clamp(42px,7vw,122px);padding:26px}
+canvas{display:block;width:min(43vw,calc((100vh - 62px)*.493),438px);min-width:285px;border-radius:31px;box-shadow:0 0 0 1px #829bce55,0 22px 60px #0006;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+section{width:358px;max-width:90vw}small{font-size:12px;letter-spacing:2px;color:#94bfff}h1{font-weight:570;font-size:29px;margin:8px 0}p{color:#a7b5ce;margin:6px 0 19px;line-height:1.6;font-size:13px}
+nav,footer,.row{display:flex;gap:8px;align-items:center}button{cursor:pointer;color:#cfdbef;font:inherit;background:#172235;border:1px solid #2b3950;border-radius:11px;padding:10px 13px;flex:1;white-space:nowrap}button:hover{background:#243652}button[aria-pressed=true]{color:#b9dcff;background:#203d65;border-color:#528de1}button.primary{background:#9bc7ff;color:#091527;font-weight:600;flex:2}button.primary:hover{background:#b4d6ff}
+label{display:block;margin:17px 0 0}output{float:right;font-variant-numeric:tabular-nums;color:#a6ceff}input[type=range]{width:100%;display:block;margin:6px 0 0;accent-color:#93c2ff;cursor:pointer}
+hr{border:0;border-top:1px solid #283347;margin:17px 0}.row{justify-content:space-between;color:#b0c0d9;font-size:13px}.row label{margin:0;cursor:pointer}input[type=checkbox]{vertical-align:middle;accent-color:#90bfff}footer{margin-top:19px}#status{font-size:12px;color:#9caeca;margin-top:11px;min-height:17px}
+@media(max-width:740px){main{flex-direction:column;gap:26px;padding:20px}canvas{width:min(88vw,330px)}}
+#mode{margin-top:14px}#mode button{padding:8px}#rangeMode{margin:14px 0 -4px}#rangeMode label{margin:0}#info{font-size:12px;color:#8ea8c9;margin-top:6px}
+@media(min-width:741px) and (max-height:850px){label{margin-top:12px}hr{margin:12px 0}p{margin-bottom:12px}main{padding:14px}footer{margin-top:13px}}
+@media(min-width:741px) and (max-height:810px){label{margin-top:9px}input[type=range]{margin-top:3px}h1{font-size:25px;margin:5px 0}#mode{margin-top:8px}#rangeMode{margin-top:10px}footer{margin-top:10px}}
+#pair{display:flex;gap:16px;justify-content:center}figure{margin:0}figcaption{text-align:center;color:#b6c7e4;margin-bottom:11px;font-size:13px}
+main{gap:clamp(25px,4vw,64px)}
+#pair canvas{box-shadow:0 0 0 1px #829bce55;width:min(calc((100vw - 490px)/2),calc((100vh - 92px)*.493),400px);min-width:0}
+@media(max-width:920px){main{flex-direction:column}#pair canvas{width:min(44vw,334px);border-radius:5vw}#pair{gap:10px}}
+</style>
+<main>
+<div id="pair">
+<figure><figcaption>白色星空</figcaption><canvas id="light" aria-label="白色星空"></canvas></figure>
+<figure><figcaption>深色星空</figcaption><canvas id="view" aria-label="深色星空"></canvas></figure></div>
+<section>
+<small>水滴记　 /　星空实验室</small>
+<h1>引力透镜</h1>
+<p>拖动预览中的圆心，滚动鼠标滚轮调整大小。</p>
+<nav><button id="compact">当前参数</button><button id="original">初版参数</button><button id="off">关闭透镜</button></nav>
+<nav id="mode"><button id="sphere">全天球采样</button><button id="screen">屏幕采样</button></nav>
+<div class="row" id="rangeMode"><label><input id="relative" type="checkbox"> 范围随半径缩放</label><span id="basis"></span></div>
+<div id="effects"></div>
+<hr>
+<div class="row"><strong>预览场景</strong><label><input type="checkbox" id="guide"> 标出影响边界</label></div>
+<div id="scene"></div>
+<footer><button id="play">播放转场</button><button id="reset">复位</button><button class="primary" id="copy">复制参数</button></footer>
+<div id="status" role="status"></div>
+<div id="info"></div></section></main>

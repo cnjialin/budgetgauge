@@ -62,6 +62,40 @@ const fs=require('fs');const assert=require('assert/strict');
   assert(result.inside[0]>200&&result.inside[3]>50,'Inside star retains original color');
   assert(Math.abs(result.brown[0]-133)<3&&Math.abs(result.brown[1]-69)<3&&Math.abs(result.brown[2]-54)<3,'Outside color follows current theme');
   assert.equal(result.maskedComposites,1,'Masked sky composites into water once');assert.equal(result.maskedStarDraws,1,'Stars draw once for inside and outside');assert.equal(result.maskError,0);
+  // Place each disc across the outer lens blend. A mismatched cube focal
+  // length used to produce a sudden shelf below the Sun's equator.
+  const widths=await page.evaluate(()=>{
+   let scene=new GPUScene.SkyGPUScene();const w=360,h=730,r=250/3;
+   const canvas=document.createElement('canvas');canvas.width=2*w;canvas.height=2*h;
+   const ctx=canvas.getContext('2d');ctx.scale(2,2);
+   const full=[{x:0,y:h},{x:0,y:0},{x:w,y:0},{x:w,y:h}];
+   const f=w/(2*Math.tan(55*Math.PI/360)),time=Date.UTC(2026,0,1);
+   const lens={x:175,y:1421/3,r,spread:r/73,strength:1,stretch:1,angle:0,range:.81*r*r/73,power:.7,core:0};
+   const results=[];
+   for(const [body,y,distance] of [['Sun',322,.984],['Moon',322,384400/149597870.7],['Venus',328,.984]]){
+    const ray=[(646/3-w/2)/f,(h/2-y)/f,-1],length=Math.hypot(...ray);
+    const solar={bodies:[{body,distance,phase:1,magnitude:-4}],vectors:[ray.map(v=>v/length)]};
+    const measure=sphere=>{
+     ctx.clearRect(0,0,w,h);
+     scene.draw(ctx,[1,0,0,0,1,0,0,0,1],0,w,h,time,{lat:30,lon:120},[],false,false,solar,null,full,'#00105c',{...lens,sphere});
+     const pixels=ctx.getImageData(300,630,260,70).data;
+     let widest=0;
+     for(let j=0;j<70;j++){
+      let count=0;
+      for(let i=0;i<260;i++)if(pixels[4*(j*260+i)+3]>128)count++;
+      widest=Math.max(widest,count/2);
+     }
+     return widest;
+    };
+    const screen=measure(false),cube=measure(true);
+    if(!scene.cube||scene.gl.getError())throw Error('Missing sky cube');
+    results.push({body,screen,cube});
+    scene.dispose();
+    if(body!=='Venus')scene=new GPUScene.SkyGPUScene();
+   }
+   return results;
+  });
+  for(const {body,screen,cube} of widths)assert(screen>0&&Math.abs(screen-cube)<=1.5,body+' lens width mismatch '+screen+' vs '+cube);
   await page.screenshot({path:'outputs/sky-gpu-preview.png'});
   console.log('PASS: GPU star projection, static upload, Moon phase, shared context, one composite, low-resolution galaxy and clean GL');
  }finally{await browser.close();}

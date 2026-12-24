@@ -908,14 +908,14 @@ void main(){
       paint.arc(lens.x-dx*inner/d,lens.y-dy*inner/d,size,0,Math.PI*2);
     }
   }
-  function drawWaterStars(delta,paint=ctx,lens=null) {
+  function drawWaterStars(delta,paint=ctx,lens=null,loginOffset=0) {
     if(!waterStars.length) seedWaterStars();
     const dt = starsReducedMotion.matches ? 0 : delta;
     starClock += dt * 2;
     const phase = starClock*.035, tau = Math.PI*2;
     const n=waterNormal, span=Math.max(1,tangentMax-tangentMin);
     const minProjection=Math.min(0,width*n.x,height*n.y,width*n.x+height*n.y);
-    const surfaceOffset=waterOffset+(minProjection-waterOffset)*settingsProgress+height*loginProgress*n.y;
+    const surfaceOffset=waterOffset+(minProjection-waterOffset)*settingsProgress+loginOffset*n.y;
     // Stars stay in screen coordinates. The moving water mask changes which
     // stars are wet, without carrying the sky along with the login page.
     const pageOffset=(minProjection-waterOffset)*settingsProgress;
@@ -2190,18 +2190,36 @@ void main(){
     const n=waterNormal,fill=settingsProgress,far=Math.hypot(width,height)*2;
     const minProjection=Math.min(0,width*n.x,height*n.y,width*n.x+height*n.y);
     const offset=waterOffset+(minProjection-waterOffset)*fill;
-    const loginOffset=height*loginProgress;
-    const point=(u,v)=>({x:u*n.y+v*n.x,y:-u*n.x+v*n.y+loginOffset});
-    let p=point(tangentMin,offset+far);ctx.moveTo(p.x,p.y);
-    const clipPoints=[p];
+    const point=(u,v)=>({x:u*n.y+v*n.x,y:-u*n.x+v*n.y});
     const samples=Math.ceil((tangentMax-tangentMin)/2);
-    for(let i=0;i<=samples;i++) {
-      p=point(tangentMin+(tangentMax-tangentMin)*i/samples,offset+waveOffset(width*i/samples)*(1-fill));
-      ctx.lineTo(p.x,p.y);
-      clipPoints.push(p);
+    const clipPoints=[point(tangentMin,offset+far)];
+    for(let i=0;i<=samples;i++){
+      clipPoints.push(point(tangentMin+(tangentMax-tangentMin)*i/samples,offset+waveOffset(width*i/samples)*(1-fill)));
     }
-    p=point(tangentMax,offset+far);ctx.lineTo(p.x,p.y);
-    clipPoints.push(p);
+    clipPoints.push(point(tangentMax,offset+far));
+    let loginOffset=0;
+    if(loginProgress>0){
+      // Extend the exposed end along the slope, keeping the existing waves
+      // anchored. Bound extrapolation as the surface approaches vertical.
+      if(n.y>0){
+        const left=n.x<0;
+        const end=clipPoints[left?1:clipPoints.length-2];
+        const dx=Math.max(0,left?end.x:width-end.x);
+        const du=(left?-1:1)*dx*n.y/Math.max(.25,n.y*n.y);
+        if(dx>0){
+          end.x+=du*n.y;end.y-=du*n.x;
+          clipPoints[left?0:clipPoints.length-1]=point((left?tangentMin:tangentMax)+du,offset+far);
+        }
+      }
+      // Include the far corners too: gravity can point up when inverted.
+      let highest=0;
+      for(const p of clipPoints)highest=Math.min(highest,p.y);
+      loginOffset=(height-highest)*loginProgress;
+    }
+    for(const p of clipPoints){
+      p.y+=loginOffset;
+      ctx.lineTo(p.x,p.y);
+    }
     document.querySelector('#waterTextClip')?.setAttribute('d',clipPoints.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)).join(' ')+'Z');
     ctx.closePath();
     ctx.fill();
@@ -2212,13 +2230,13 @@ void main(){
       lens.range=.81*lens.r*lens.spread;
       lens.power=.70;lens.core=0;lens.sphere=true;
     }
-    const drawSimulatedSky=()=>{if(window.WaterRealSky?.simulatedEnabled){ctx.save();ctx.clip();drawWaterStars(delta,ctx,lens);ctx.restore();}};
+    const drawSimulatedSky=()=>{if(window.WaterRealSky?.simulatedEnabled){ctx.save();ctx.clip();drawWaterStars(delta,ctx,lens,loginOffset);ctx.restore();}};
     if(window.WaterRealSky?.enabled){
       if(window.WaterRealSky.outsideEnabled||loginProgress>0)window.WaterRealSky.draw(ctx,width,height,drawSimulatedSky,clipPoints,COLOR,lens);
       else{ctx.save();ctx.clip();window.WaterRealSky.draw(ctx,width,height,drawSimulatedSky,null,COLOR,lens);ctx.restore();}
     }
     else if(loginProgress>0&&window.WaterRealSky?.simulatedEnabled){
-      window.WaterRealSky.drawSimulated(ctx,width,height,paint=>drawWaterStars(delta,paint,lens),clipPoints,COLOR);
+      window.WaterRealSky.drawSimulated(ctx,width,height,paint=>drawWaterStars(delta,paint,lens,loginOffset),clipPoints,COLOR);
     }else drawSimulatedSky();
     ctx.translate(0,loginOffset);
     ctx.fillStyle = COLOR;

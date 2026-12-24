@@ -29,7 +29,7 @@ const assert=require('node:assert/strict');
      if(!list.classList.contains('history-motion-managed'))return;
      const selected=list.querySelector('.is-expanded');
      const details=list.querySelector('.history-day-details');
-     window.rebuilds.push({expanded:!!selected,selectedAnimations:selected?.getAnimations().length||0,detailsAnimations:details?.getAnimations().length||0});
+     window.rebuilds.push({expanded:!!selected,selectedAnimations:selected?.getAnimations().length||0,detailsAnimations:details?.firstElementChild.getAnimations().length||0});
     }).observe(list,{childList:true});
    });
    for(let cycle=0;cycle<3;cycle++){
@@ -38,9 +38,9 @@ const assert=require('node:assert/strict');
      row.click();
      const details=document.querySelector('.history-day-details');
      const siblings=Array.from(document.querySelectorAll('.history-item-month:not(.is-expanded)'));
-     return {mounted:!!details,delay:details?.getAnimations()[0]?.effect.getTiming().delay,
+     return {mounted:!!details,delay:details?.firstElementChild.getAnimations()[0]?.effect.getTiming().delay,
       jump:Math.abs(document.querySelector('.is-expanded').getBoundingClientRect().top-before),
-      pushDelays:siblings.flatMap(card=>card.getAnimations().map(animation=>animation.effect.getTiming().delay)),
+      travel:siblings.map(card=>card.getAnimations()[0]?.effect.getKeyframes().at(-1).transform),
       siblings:siblings.length,collapsed:siblings.some(card=>card.classList.contains('is-collapsed-sibling')),
       moving:siblings.some(card=>card.getAnimations().length>0)};
     });
@@ -50,12 +50,28 @@ const assert=require('node:assert/strict');
     assert.equal(immediate.collapsed,false,'Other dates must not collapse or disappear');
     assert(immediate.moving,'Other date cards move into their new positions');
     assert(immediate.jump<2,'Selected date starts at its original position rather than jumping to the top');
-    assert(new Set(immediate.pushDelays).size>1,'Date cards yield one after another with staggered movement');
+    assert(immediate.travel.some(t=>t.startsWith('translateY(-'))&&immediate.travel.some(t=>/^translateY\([1-9]/.test(t)),'Dates leave above and below the selection');
     if(cycle===0){
+     const slide=await side.locator('.history-day-details').evaluate(details=>{
+      const rows=Array.from(details.children);
+      const animations=rows.map(row=>row.getAnimations()[0]);
+      const sample=time=>{
+       animations.forEach(a=>a.currentTime=time);
+       return rows.map(row=>parseFloat(getComputedStyle(row).clipPath.slice(6)));
+      };
+      const samples=[270,290,320,520].map(sample);
+      animations.forEach(a=>a.currentTime=0);
+      return {samples,opaque:animations.every(a=>a.effect.getKeyframes().every(f=>f.opacity===undefined)),
+        ends:animations.map(a=>a.effect.getComputedTiming().endTime)};
+     });
+     const [start,first,second,end]=slide.samples;
+     assert(slide.opaque&&slide.ends.every(t=>t===520)&&end.every(v=>v===0));
+     assert(first[0]<start[0]&&first[1]===start[1],'Top row unfolds first');
+     assert(second[1]<start[1]&&second[2]===start[2],'Second row follows before third');
      const sequence=await side.locator('.history-item-month.is-expanded').evaluate(row=>{
       const animation=row.getAnimations()[0];animation.pause();animation.currentTime=10;
       const first={y:row.getBoundingClientRect().top,border:getComputedStyle(row).borderColor};
-      animation.currentTime=55;
+      animation.currentTime=30;
       const second={y:row.getBoundingClientRect().top,border:getComputedStyle(row).borderColor};
       animation.currentTime=170;
       const moving=row.getBoundingClientRect().top;animation.play();return {first,second,moving};
@@ -74,14 +90,32 @@ const assert=require('node:assert/strict');
     assert(layout,'Detail view contains only the selected date, even when scrolling down');
     assert(await side.locator('#historyMonthList').evaluate(()=>window.rebuilds.filter(r=>r.expanded).every(r=>r.selectedAnimations>0&&r.detailsAnimations>0)),'New detail layout must have first animation frames installed before observers/paint');
     const closing=await side.locator('.history-item-month.is-expanded').evaluate(row=>{
+     const originalBottom=document.querySelector('.history-day-details').getBoundingClientRect().bottom;
      const key=row.dataset.dateKey;row.click();
      const target=Array.from(document.querySelectorAll('.history-item-month')).find(e=>e.dataset.dateKey===key);
-     const outgoing=document.querySelector('.history-outgoing-layer .history-day-detail-row');
-     return {border:getComputedStyle(target).borderColor,details:document.querySelectorAll('.history-day-details').length,folding:outgoing?.getAnimations().some(a=>a.playState==='running')};
+     const outgoing=document.querySelector('.history-outgoing-layer');
+     const folds=Array.from(outgoing.children,row=>row.getAnimations()[0]);
+     const seek=time=>folds.forEach(a=>a.currentTime=time);
+     const edge=outgoing.lastElementChild;
+     const bottom=()=>edge.getBoundingClientRect().bottom;
+     const before=bottom(), seam=target.getBoundingClientRect().bottom;
+     seek(20);
+     const early=Array.from(outgoing.children,row=>new DOMMatrix(getComputedStyle(row).transform).m42);
+     seek(260);
+     const partial=bottom();
+     seek(380);
+     const end=bottom();
+     seek(0);
+     return {early,originalBottom,before,partial,end,seam,delay:target.getAnimations()[0].effect.getTiming().delay,border:getComputedStyle(target).borderColor,details:document.querySelectorAll('.history-day-details').length,folding:folds.every(a=>a.effect.getComputedTiming().endTime===380)};
     });
     assert.equal(closing.border,'rgb(85, 85, 85)','Keep the selected outline while the card moves home');
     assert.equal(closing.details,0,'Restore overview immediately during collapse');
     assert(closing.folding,'Detail cards must actually animate out');
+    assert(closing.early[2]<0&&closing.early[1]===0&&closing.early[0]===0,'Bottom detail retracts first');
+    assert.equal(closing.delay,260);
+    assert(Math.abs(closing.before-closing.originalBottom)<1,'Snapshot starts exactly over the details');
+    assert(closing.partial<closing.before&&closing.partial>closing.seam,'Last detail still moving as the date starts returning');
+    assert(closing.end<=closing.seam+1&&closing.end>=closing.seam-1,'Last detail travels all the way to the date');
     await side.locator('#historyMonthList').evaluate(list=>new Promise(resolve=>{const check=()=>list.classList.contains('history-motion-managed')?requestAnimationFrame(check):resolve();check();}));
     assert.equal(await side.locator('.history-day-details').count(),0);
     const restored=await side.locator(`.history-item-month[data-date-key="${key}"]`).boundingBox();

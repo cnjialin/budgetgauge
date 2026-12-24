@@ -1,6 +1,7 @@
 // Presentation only: never writes ledger data or intercepts the app's gestures.
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const running = new Map();
+const morphEase = 'cubic-bezier(.42,0,.25,1)';
 const ease = 'cubic-bezier(.22,1,.36,1)';
 function motion(node, frames, options = {}) {
   if (!node || reduce.matches || document.hidden) return;
@@ -127,18 +128,7 @@ if (history && document.body.classList.contains('water-record-view')) {
     if(reduce.matches)history.querySelectorAll('.history-row-pending').forEach(row=>row.classList.remove('history-row-pending'));
     observeRows();
   });
-  const detailSeen=new WeakSet();
-  new MutationObserver(() => {
-    if(historyBusy)return;
-    observeRows();
-    history.querySelectorAll('.history-day-details').forEach(details=>{
-      if(detailSeen.has(details))return;
-      detailSeen.add(details);
-      motion(details,[{clipPath:'inset(0 0 100% 0)'},{clipPath:'inset(0 0 0% 0)'}],{duration:300});
-      details.querySelectorAll('.history-day-detail-row').forEach((row,i)=>motion(row,
-        [{opacity:0,translate:'0 -8px'},{opacity:1,translate:'0 0'}],{duration:240,delay:Math.min(i*28,140)}));
-    });
-  }).observe(history, { childList: true });
+  new MutationObserver(observeRows).observe(history, { childList: true });
   const visibleInList=node=>{
     const rect=node.getBoundingClientRect(),view=history.getBoundingClientRect();
     return rect.height>0&&rect.bottom>view.top&&rect.top<view.bottom;
@@ -154,7 +144,7 @@ if (history && document.body.classList.contains('water-record-view')) {
     layer.setAttribute('aria-hidden','true');
     layer.inert=true;
     layer.className='history-outgoing-layer';
-    Object.assign(layer.style,{position:'fixed',left:`${view.left}px`,top:`${view.top}px`,width:`${view.width}px`,height:`${view.height}px`,overflow:'hidden',pointerEvents:'none',zIndex:'2'});
+    Object.assign(layer.style,{position:'fixed',left:'0',top:'0',width:`${view.width}px`,height:`${view.height}px`,overflow:'hidden',pointerEvents:'none',zIndex:'2'});
     for(const {node,rect} of cards){
       const clone=node.cloneNode(true);
       clone.removeAttribute('id');
@@ -172,14 +162,50 @@ if (history && document.body.classList.contains('water-record-view')) {
        {clipPath:'inset(0 0 100% 0)',opacity:0,translate:'0 -4px'}],
       {duration:160,fill:'forwards'})));
   };
-  const unfoldDetails=details=>{
-    if(!details)return [];
-    detailSeen.add(details);
-    return [motion(details,[{clipPath:'inset(0 0 100% 0)'},{clipPath:'inset(0 0 0% 0)'}],{duration:280,delay:140,easing:'cubic-bezier(.33,0,.5,1)'}),
-      ...Array.from(details.children).filter(visibleInList).map((row,i)=>motion(row,
-        [{opacity:0,translate:'0 -12px'},{opacity:1,translate:'0 0'}],
-        {duration:220,delay:140+Math.min(i*24,96),easing:'cubic-bezier(.25,.1,.25,1)'}))];
-  };
+  const returnDuration=600;
+  function slideDetails(container,top,bottom,opening){
+    const rows=[];
+    let edge=top;
+    for(const node of container.children){
+      const rect=node.getBoundingClientRect();
+      if(rect.top>=bottom)break;
+      if(rect.bottom<=top){
+        if(!opening)node.style.visibility='hidden';
+        continue;
+      }
+      const end=Math.min(bottom,rect.bottom);
+      rows.push({node,rect,span:end-edge,base:edge});
+      edge=end;
+    }
+    const count=rows.length;
+    if(!count)return [];
+    const spread=Math.min(120,(count-1)*30);
+    const step=spread/Math.max(1,count-1);
+    const windowMs=opening?250:380;
+    const duration=windowMs-spread;
+    // Sample a common timeline once. Each row grows out of the preceding
+    // row's moving lower edge, so adjacent labels cannot cross or overlap.
+    const frames=rows.map(()=>[]);
+    const samples=Math.ceil(windowMs/10);
+    for(let tick=0;tick<=samples;tick++){
+      const time=windowMs*tick/samples;
+      let cursor=top;
+      rows.forEach(({rect,span,base},i)=>{
+        const delay=(opening?i:count-1-i)*step;
+        const t=Math.max(0,Math.min(1,(time-delay)/duration));
+        const eased=t*t*(3-2*t);
+        const visible=span*(opening?eased:1-eased);
+        const dy=cursor-base+visible-span;
+        const crop=Math.max(0,base-rect.top+span-visible);
+        frames[i].push({transform:`translateY(${dy}px)`,
+          clipPath:`inset(${crop}px 0 ${Math.max(0,rect.bottom-bottom)}px 0)`});
+        cursor+=visible;
+      });
+    }
+    return rows.map(({node},i)=>motion(node,frames[i],{
+      duration:windowMs,delay:opening?270:0,easing:'linear',fill:'both'
+    }));
+  }
   window.WaterHistoryMotion={
     async transition(dateKey,opening,render){
       if(historyBusy)return;
@@ -189,58 +215,70 @@ if (history && document.body.classList.contains('water-record-view')) {
       const source=Array.from(history.querySelectorAll('.history-item-month')).find(row=>row.dataset.dateKey===dateKey);
       if(opening&&!history.querySelector('.is-expanded'))overviewScroll=history.scrollTop;
       let outgoingLayer=null;
+      const animations=[];
+      let target;
       try {
-        const outgoing=opening
-          ?Array.from(history.querySelectorAll('.history-item-month')).filter(row=>row!==source)
-          :history.querySelectorAll('.history-day-detail-row');
         if(token!==historyEpoch||!armed)return;
-        const sourceRect=source?.isConnected?source.getBoundingClientRect():null;
+        const sourceRect=source?.getBoundingClientRect();
+        const view=history.getBoundingClientRect();
+        const oldDetails=history.querySelector('.history-day-details')?.getBoundingClientRect();
         const normalBorder=opening&&source?getComputedStyle(source).borderColor:'rgb(221, 221, 221)';
-        outgoingLayer=snapshotCards(outgoing);
-        // This entire layout change and every first keyframe happen in one
-        // task. Never paint the newly rebuilt DOM in its unanimated state.
+        outgoingLayer=snapshotCards(opening
+          ?Array.from(history.querySelectorAll('.history-item-month')).filter(row=>row!==source)
+          :history.querySelectorAll('.history-day-detail-row'));
         render();
         history.scrollTop=opening?0:overviewScroll;
         paintHistoryHeading();
-        if(outgoingLayer)history.append(outgoingLayer);
-        const outgoingFinished=outgoingLayer
-          ?opening?awaitMotion(Array.from(outgoingLayer.children).map((row,i)=>{
-            const distance=Math.max(0,history.getBoundingClientRect().bottom-row.getBoundingClientRect().top)+12;
-            return motion(row,[{transform:'translateY(0)'},{transform:`translateY(${distance}px)`}],
-              {duration:340,delay:30+Math.min(i*20,100),easing:'cubic-bezier(.4,0,.2,1)',fill:'both'});
-          })):fold(outgoingLayer.children)
-          :Promise.resolve();
-        const target=Array.from(history.querySelectorAll(':scope > .history-item-month')).find(row=>row.dataset.dateKey===dateKey);
-        const animations=[];
-        if(target&&sourceRect){
-          const rect=target.getBoundingClientRect();
-          const from=`translate(${sourceRect.left-rect.left}px,${sourceRect.top-rect.top}px)`;
-          const selectedBorder='rgb(85, 85, 85)';
-          animations.push(motion(target,opening?[
-            {transform:from,borderColor:normalBorder,easing:'ease-out'},
-            {transform:from,borderColor:selectedBorder,offset:.14,easing:'cubic-bezier(.4,0,.2,1)'},
-            {transform:'translate(0,0)',borderColor:selectedBorder}
-          ]:[
-            {transform:from,borderColor:selectedBorder,easing:ease},
-            {transform:'translate(0,0)',borderColor:selectedBorder,offset:.8,easing:'ease-in-out'},
-            {transform:'translate(0,0)',borderColor:normalBorder}
-          ],{duration:420,easing:'linear'}));
+        if(outgoingLayer){
+          history.append(outgoingLayer);
+          // The transformed month pager can be the fixed positioning ancestor.
+          // Align the snapshot in viewport coordinates before measuring travel.
+          const placed=outgoingLayer.getBoundingClientRect();
+          outgoingLayer.style.left=`${view.left-placed.left}px`;
+          outgoingLayer.style.top=`${view.top-placed.top}px`;
         }
+        const dates=Array.from(history.querySelectorAll(':scope > .history-item-month'));
+        target=dates.find(row=>row.dataset.dateKey===dateKey);
+        if(!target||!sourceRect||reduce.matches||document.hidden)return;
+        const targetRect=target.getBoundingClientRect();
+        const overview=opening?sourceRect:targetRect;
+        const expanded=opening?targetRect:sourceRect;
+        const delta=overview.top-expanded.top;
+        const travel={duration:300,delay:opening?0:returnDuration-300,
+          direction:opening?'normal':'reverse',fill:'both'};
+        const selectedBorder='rgb(85, 85, 85)';
+        const rest=opening?'translateY(0)':`translateY(${-delta}px)`;
+        const start=opening?`translateY(${delta}px)`:'translateY(0)';
+        animations.push(motion(target,[
+          {transform:start,borderColor:normalBorder,easing:'ease-out'},
+          {transform:start,borderColor:selectedBorder,offset:.12,easing:morphEase},
+          {transform:rest,borderColor:selectedBorder}
+        ],{...travel,duration:opening?300:returnDuration-260,delay:opening?0:260,easing:'linear'}));
+
+        // Move each half as a block so adjacent dates never pass one another.
+        const rows=opening?Array.from(outgoingLayer.children):dates.filter(row=>row!==target&&visibleInList(row));
+        const bounds=opening?view:history.getBoundingClientRect();
+        const positions=rows.map(row=>row.getBoundingClientRect().top);
+        rows.forEach((row,i)=>{
+          if(!opening)seen.add(row.dataset.dateKey);
+          const dy=positions[i]<overview.top?bounds.top-overview.top-12:bounds.bottom-overview.bottom+12;
+          animations.push(motion(row,[{transform:'translateY(0)'},{transform:`translateY(${dy}px)`}],
+            {...travel,easing:morphEase}));
+        });
         if(opening){
-          animations.push(...unfoldDetails(history.querySelector('.history-day-details')));
+          const details=history.querySelector('.history-day-details');
+          const rect=details.getBoundingClientRect();
+          animations.push(...slideDetails(details,rect.top,bounds.bottom,true));
+        }else if(oldDetails){
+          // The returning date is a grid item, above the snapshot until it clears.
+          target.style.zIndex='3';
+          const top=Math.max(expanded.bottom,view.top);
+          animations.push(...slideDetails(outgoingLayer,top,view.bottom,false));
         }
-        if(!opening){
-          let index=0;
-          history.querySelectorAll(':scope > .history-item-month').forEach(row=>{
-            if(!visibleInList(row))return;
-            seen.add(row.dataset.dateKey);
-            if(row===target)return;
-            animations.push(motion(row,[{opacity:0,translate:'-56px 0'},{opacity:1,translate:'0 0'}],
-              {duration:300,delay:Math.min(index++*20,100)}));
-          });
-        }
-        await Promise.all([awaitMotion(animations),outgoingFinished]);
+        await awaitMotion(animations);
       }finally{
+        for(const animation of animations)animation?.cancel();
+        target?.style.removeProperty('z-index');
         outgoingLayer?.remove();
         if(token===historyEpoch){
           historyBusy=false;history.classList.remove('history-motion-managed');observeRows();
@@ -364,7 +402,6 @@ if (settings) {
         {transform: 'translate3d(0,0,0)'}
       ];
       const duration = 520;
-      const morphEase = 'cubic-bezier(.42,0,.25,1)';
       const transitions = [
         [title, titleFrames],
         [settings, [{opacity: 1}, {opacity: 0, offset: .58}, {opacity: 0}]],

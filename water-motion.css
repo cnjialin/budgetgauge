@@ -36,7 +36,7 @@ main > section button:active, .water-record-view button:active { scale:.96; }
 .water-record-view .category-options.is-entering .category-segment,
 .water-record-view .category-dividers.is-entering .category-divider,
 .water-page-view .history-day-details { animation:none; }
-.water-page-view .history-motion-managed { overflow-anchor:none; scroll-behavior:auto!important; }
+.water-page-view .history-motion-managed { overflow-y:hidden; overflow-anchor:none; scroll-behavior:auto!important; }
 .water-page-view .history-motion-managed .history-item-month,
 .water-page-view .history-motion-managed .history-day-details { animation:none!important; transition:none!important; }
 .water-page-view #historyModal .history-item-month.is-expanded { border-color:#555; }

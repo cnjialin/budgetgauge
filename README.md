@@ -5,6 +5,14 @@
 
 ## 当前开发入口
 
+### 设置列表（测试版）
+
+上滑进入设置，首页显示配色、星空、额度、短信提醒和版本摘要。子页使用深色星空和细线列表，分类展开后可编辑，额度输入时使用原始数字，失焦时显示千位分隔。短信规则仅在添加时显示输入行。运行 `node water-demo-android/test-settings-list.cjs` 验证菜单、摘要和子页操作。测试使用 Playwright，可用 `PLAYWRIGHT_PATH`、`CHROME_PATH` 指定本机模块和浏览器路径。
+
+### 登录与账号（测试版）
+
+首页下滑进入登录页。未登录时显示邮箱和密码，登录后显示账号、同步状态、刷新、重连和退出操作。连接设置是独立子页，保存时校验 HTTPS 项目地址和公开密钥，返回不保存。更改的连接用于下一次密码登录，当前账本与无密码重连沿用原连接。分类统计错误单独显示，不覆盖消费记录同步状态。验证脚本位于 `water-demo-android/`，包括 `test-login.cjs`、`test-login-return.cjs`、`test-keyboard.cjs` 和 `test-ledger.cjs`。
+
 ### 历史消费明细转场（测试版）
 
 点选日期后，上下两侧的日期分别移出，选中卡片上移到列表顶部。当天明细从卡片下沿由上到下逐条滑出，全程保持不透明。只对可见明细错峰，每条间隔 30ms，累计最多 120ms。展开耗时 520ms。返回时可见明细从最下方开始逐条收回，共 380ms，选中日期在 260ms 后开始归位，其余日期在 300ms 后跟进，600ms 时恢复列表。验证脚本为 `water-demo-android/test-history-motion.cjs` 和 `water-demo-android/test-history-back.cjs`。

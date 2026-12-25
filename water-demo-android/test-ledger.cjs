@@ -53,7 +53,7 @@ const assert=require('node:assert/strict');
   await page.waitForFunction(()=>document.querySelector('#monthAmount').textContent==='¥9.00');
   const login=async()=>{await page.locator('#water').focus();await page.keyboard.press('ArrowDown');await page.waitForTimeout(650);};
   await login();await page.locator('#loginEmail').fill(user.email);await page.locator('#loginPassword').fill('synthetic-password');
-  await page.locator('#loginConnection').evaluate(el=>el.open=true);await page.locator('#loginUrl').fill('https://test-project.supabase.co');await page.locator('#loginKey').fill('sb_publishable_test');await page.locator('#loginForm').evaluate(el=>el.requestSubmit());
+  await page.locator('#openConnection').click();await page.locator('#loginUrl').fill('https://test-project.supabase.co');await page.locator('#loginKey').fill('sb_publishable_test');await page.locator('#saveConnection').click();await page.locator('#loginConnection').waitFor({state:'hidden'});await page.locator('#loginForm').evaluate(el=>el.requestSubmit());
   await page.waitForFunction(()=>document.querySelector('#monthAmount').textContent==='¥501.00').catch(async e=>{console.log(await page.evaluate(()=>({login:document.querySelector('#loginStatus').textContent,ledger:document.querySelector('#ledgerStatus').textContent,total:document.querySelector('#monthAmount').textContent})));throw e;});assert.equal(reads,2,'Must paginate');
   await page.evaluate(()=>window.waterBack());await page.waitForTimeout(650);
   await page.locator('#water').click({position:{x:195,y:280}});

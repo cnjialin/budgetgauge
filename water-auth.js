@@ -34,6 +34,7 @@ async function sessionLock(name,timeout,operation) {
   } finally {clearTimeout(timer);}
 }
 const configKey = 'water-auth-config';
+const nextConnectionKey = 'water-next-connection';
 function identity(user) {
   return {email:user?.email||'',owner:user?.id?config.url+'|'+user.id:''};
 }
@@ -127,14 +128,27 @@ async function connect(next, notify) {
 }
 async function runWaterAuth(action, value, notify) {
   try {
+    // Stage edits separately from the credentials used to restore an active ledger.
+    if(action==='auth-save-connection'){
+      try {
+        const {url,key}=checkedConfig(value);
+        localStorage.setItem(nextConnectionKey,JSON.stringify({url,key}));
+        notify('connection-result',{url,key});
+      } catch(error) {
+        notify('connection-result',{error:error instanceof TypeError?'请输入 HTTPS 项目地址':error.message});
+      }
+      return;
+    }
     if(action==='auth-init'||action==='auth-reconnect') {
+      const pending=JSON.parse(localStorage.getItem(nextConnectionKey)||'null');
       const saved=JSON.parse(localStorage.getItem(configKey)||'null');
       if(!saved) {
+        if(pending)notify('auth-config',pending);
         if(action==='auth-reconnect')throw Error('尚未保存登录凭证，请先用邮箱和密码登录一次');
         notify('auth-state',{email:''});return;
       }
       const next=checkedConfig(saved);
-      notify('auth-config',{...next,canReconnect:!!localStorage.getItem('water-auth-session-'+new URL(next.url).hostname)});
+      notify('auth-config',{...next,...pending,canReconnect:!!localStorage.getItem('water-auth-session-'+new URL(next.url).hostname)});
       const auth=await connect(next,notify);
       const {data:sessionData,error:sessionError}=await auth.auth.getSession();
       if(sessionError)throw sessionError;
@@ -158,6 +172,7 @@ async function runWaterAuth(action, value, notify) {
       if(error)throw error;
       if(!data.session)throw Error('未取得登录会话，请重试');
       localStorage.setItem(configKey,JSON.stringify(next));
+      localStorage.removeItem(nextConnectionKey);
       notify('auth-result',{ok:true,...identity(data.user),message:'登录成功'});
     }
     if(action==='auth-logout') {

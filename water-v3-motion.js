@@ -21,7 +21,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stop(
 // its whitespace. Scaling the text alone leaves a large empty header behind.
 function maskHeadingContent(page,shell){
   const edge=shell.getBoundingClientRect().bottom;
-  for(const section of page.querySelectorAll(':scope > .settings-section,:scope > #loginForm')){
+  for(const section of page.querySelectorAll(':scope > .settings-section,:scope > #accountContent')){
     const rect=section.getBoundingClientRect();
     const hidden=Math.max(0,Math.min(rect.height,edge-rect.top));
     section.style.clipPath=hidden?`inset(${hidden/(Number(getComputedStyle(section).scale)||1)}px 0 0 0)`:'none';
@@ -404,7 +404,7 @@ if (settings) {
       const duration = 520;
       const transitions = [
         [title, titleFrames],
-        [settings, [{opacity: 1}, {opacity: 0, offset: .58}, {opacity: 0}]],
+        [source.closest('#loginPage') || settings, [{opacity: 1}, {opacity: 0, offset: .58}, {opacity: 0}]],
         [back, [{opacity: 0}, {opacity: 0, offset: .3}, {opacity: Number(getComputedStyle(back).opacity)}]],
         [content, contentFrames]
       ];

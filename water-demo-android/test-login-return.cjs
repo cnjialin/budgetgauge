@@ -25,25 +25,25 @@ const assert=require('node:assert/strict');
   await page.locator('#loginEmail').tap();await page.keyboard.type('person@example.com');
   assert.equal(await page.locator('#loginEmail').inputValue(),'person@example.com','Ordinary input taps must focus and accept text');
   await page.locator('#loginPassword').fill('synthetic-password');await page.locator('#loginPassword').blur();
-  await page.locator('#loginConnection summary').tap();assert.equal(await page.locator('#loginConnection').evaluate(e=>e.open),true);
-  await page.locator('#loginConnection summary').tap();assert.equal(await page.locator('#loginConnection').evaluate(e=>e.open),false);
+  await page.locator('#openConnection').tap();await page.locator('#loginConnection .settings-detail-back').tap();
+  await page.locator('#loginConnection').waitFor({state:'hidden'});
   await page.evaluate(()=>{
    window.returnSubmitCount=0;document.querySelector('#loginForm').addEventListener('submit',event=>{event.preventDefault();event.stopImmediatePropagation();window.returnSubmitCount++;},true);
   });
   await page.locator('#loginSubmit').tap();assert.equal(await page.evaluate(()=>window.returnSubmitCount),1,'Ordinary button taps must still work');
   await swipeFrom('#loginSubmit');assert.equal(await page.evaluate(()=>window.returnSubmitCount),1,'Swiping on a button must not submit');
-  for(const selector of ['#loginEmail','#loginPassword','#loginConnection summary']){
+  for(const selector of ['#loginEmail','#loginPassword','#openConnection']){
    await open();await swipeFrom(selector,selector==='#loginPassword');
-   assert.equal(await page.locator('#loginConnection').evaluate(e=>e.open),false,'Swiping must not toggle clickable details');
+   assert(await page.locator('#loginConnection').isHidden(),'Swiping must not open connection settings');
   }
   await page.setViewportSize({width,height:420});await open();
-  await page.locator('#loginConnection').evaluate(e=>e.open=true);
+  await page.locator('#loginStatus').evaluate(e=>e.textContent='测试提示'.repeat(30));
   await page.locator('#loginPage').evaluate(e=>e.scrollTop=e.scrollHeight);await page.waitForTimeout(100);
   await page.locator('#loginPage').evaluate(e=>e.scrollTop=e.scrollHeight-e.clientHeight-36);await page.waitForTimeout(100);
   const remaining=await page.locator('#loginPage').evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
   assert(remaining>30,'This gesture must begin before reaching the scroll boundary');
-  await swipeFrom('#loginSubmit');
-  assert.deepEqual(errors,[]);console.log('PASS return from inputs/buttons/summary, normal taps, paused swipe, and scroll-to-return handoff',width);
+  await swipeFrom('#loginStatus');
+  assert.deepEqual(errors,[]);console.log('PASS return from inputs/buttons/connection link, normal taps, paused swipe, and scroll-to-return handoff',width);
   await page.close();
  }
  }finally{await browser.close();}

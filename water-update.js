@@ -6,6 +6,7 @@ const download = document.querySelector('#downloadUpdate');
 const status = document.querySelector('#updateStatus');
 const bridge = window.WaterSensors;
 const current = bridge?.getAppVersion?.() || version;
+document.querySelector('#versionSummary').textContent = current;
 document.querySelector('#appVersionLabel').textContent = `当前版本 ${current}`;
 let downloadUrl = '';
 let requestSequence = 0;

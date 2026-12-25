@@ -20,6 +20,7 @@ const assert=require('node:assert/strict');
   await page.waitForTimeout(1600);
   await page.mouse.move(195,650);await page.mouse.down();await page.mouse.move(195,140,{steps:14});await page.mouse.up();
   await page.waitForTimeout(700);
+  await page.locator('[data-settings-page=update]').click();
   const check=()=>page.locator('#checkUpdate').click();
   await check();await page.waitForFunction(()=>!document.querySelector('#downloadUpdate').hidden);
   assert.match(await page.locator('#updateStatus').innerText(),/v2.0.1/);

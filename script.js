@@ -619,7 +619,7 @@ async function initialize() {
       if(['ledger-load','ledger-save','ledger-update','ledger-delete','ledger-stats'].includes(event.data.action)) {
         waterLedger(event.data.action,event.data.record,notifyWaterEditor);return;
       }
-      if(['auth-init','auth-login','auth-logout','auth-reconnect'].includes(event.data.action)) {
+      if(['auth-init','auth-login','auth-logout','auth-reconnect','auth-save-connection'].includes(event.data.action)) {
         waterAuth(event.data.action,event.data.record,notifyWaterEditor);return;
       }
       if(event.data.action === "dismiss") {

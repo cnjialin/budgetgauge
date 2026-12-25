@@ -9,13 +9,16 @@ assert(!/<(?:link|script)[^>]+(?:src|href)=/.test(editor), 'Editor must be self-
 const nodes = {}, events = {}, messages = [], store = new Map();
 let frame, failSave = false, time = 0;
 const ctx = new Proxy({}, {get:()=>()=>{},set:()=>true});
-for(const id of ['main','#water','#entryDisk','#count','#caption','#status','#motion','#tilt','#reset','#recordFrame','#recordBundle','#monthAmount','#settingsPage','#monthlyQuota','#quotaStatus']) {
+for(const id of ['main','#water','#entryDisk','#count','#caption','#status','#motion','#tilt','#reset','#recordFrame','#recordBundle','#monthAmount','#settingsPage',
+  '#loginPage','#loginConnection','#loginForm','#connectionForm','#resumeLogin','#settingsContent-sky',
+  '#quotaSummary','#skySummary','#realSkyToggle','#simulatedSkyToggle','#solarSkyToggle','#galaxySkyToggle',
+  '#monthlyQuota','#quotaStatus']) {
   nodes[id] = {textContent:'',style:{},hidden:true,handlers:{},classList:{add(){},remove(){}},
     querySelectorAll(){return [];},getContext:()=>ctx,blur(){},setAttribute(){},addEventListener(n,f){this.handlers[n]=f;}};
 }
 nodes['#recordBundle'].textContent = JSON.stringify(editor);
 nodes['#recordFrame'].contentWindow = {postMessage:message=>messages.push(message)};
-const env = {document:{hidden:false,querySelector:id=>nodes[id],querySelectorAll:()=>[],addEventListener(){}},matchMedia:()=>({matches:false}),
+const env = {document:{hidden:false,querySelector:id=>nodes[id],getElementById:id=>nodes["#"+id],querySelectorAll:()=>[],addEventListener(){}},matchMedia:()=>({matches:false}),
   innerWidth:390,innerHeight:844,devicePixelRatio:1,requestAnimationFrame:f=>frame=f,
   addEventListener:(n,f)=>events[n]=f,removeEventListener(){},setTimeout:()=>1,clearTimeout(){},
   localStorage:{getItem:k=>store.get(k)||null,setItem(k,v){if(failSave)throw Error('Storage unavailable');store.set(k,v);}}};

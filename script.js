@@ -188,6 +188,12 @@ let isBudgetOnlySettingsMode = false;
 let activeMainView = "home";
 let isExpenseMode = false;
 let isQuickExpenseMode = false;
+const smsShortcut = document.querySelector("#readExpenseSms");
+const smsStatus = document.querySelector("#expenseSmsStatus");
+const smsListButton = document.querySelector("#toggleSmsList");
+const smsPicker = document.querySelector("#smsPicker");
+const smsRows = document.querySelector("#smsRows");
+let smsSequence = 0, pendingSmsRead = null, smsReceivedAt = null;
 let editingExpenseRecord = null;
 let pageTransitionTimer = 0;
 let expenseStatsChart = null;
@@ -563,13 +569,35 @@ async function initialize() {
     expenseAmountInput.readOnly = true;
     expenseAmountInput.type = "text";
     expenseAmountInput.inputMode = "none";
+    smsShortcut?.addEventListener("click", () => requestExpenseSms(false));
+    smsListButton?.addEventListener("click", () => {
+      if (smsPicker.inert) requestExpenseSms(true);
+      else setSmsListOpen(false);
+    });
     document.querySelector("#waterKeypad")?.addEventListener("click", (event) => {
       const key = event.target.closest("[data-amount-key]")?.dataset.amountKey;
-      if (key) handleWaterAmountKey(key);
+      if (key) {
+        if (isQuickExpenseMode && smsStatus.textContent) {
+          const before = remainingBudgetEl.textContent;
+          handleWaterAmountKey(key);
+          if (pendingSmsRead || before !== remainingBudgetEl.textContent) resetExpenseSms();
+        } else handleWaterAmountKey(key);
+      }
     });
-    document.querySelector("#waterQuickCancel")?.addEventListener("click", () => notifyWaterEditor("cancel"));
+    document.querySelector("#waterQuickCancel")?.addEventListener("click", () => {
+      if (!smsPicker.inert) setSmsListOpen(false);
+      else notifyWaterEditor("cancel");
+    });
     window.addEventListener("message", (event) => {
       if (event.source !== parent || event.data?.channel !== "water-editor") return;
+      if (event.data.action === "close-sms-list") {
+        setSmsListOpen(false);
+        return;
+      }
+      if (event.data.action === "expense-sms") {
+        receiveExpenseSms(event.data.record);
+        return;
+      }
       if(isWaterPageView && event.data.action==='browse-data') {
         if(waterBrowseOpening)waterPendingBrowseData=event.data.record;
         else applyWaterBrowseData(event.data.record);
@@ -662,7 +690,10 @@ async function initialize() {
         closeQuickExpenseEntry({ render: false });
         const amount = event.data.amount;
         if (typeof amount === "string" && /^[0-9]{1,8}\.[0-9]{2}$/.test(amount) && Number(amount) > 0) {
-          openExpenseModal({ initialAmount: Number(amount) });
+          // Notifications posted before receipt time was included have no date.
+          const receivedAt = event.data.receivedAt;
+          const initialDate = Number.isSafeInteger(receivedAt) && receivedAt > 0 ? new Date(receivedAt) : null;
+          openExpenseModal({ initialAmount: Number(amount), initialDate });
         } else {
           openQuickExpenseEntry();
         }
@@ -862,7 +893,7 @@ function openExpenseModal(options = {}) {
   if (shouldCloseQuickAfterRecordMode) {
     closeQuickExpenseEntry({ render: false, focus: false });
   }
-  const editDate = editRecord ? new Date(editRecord.time || "") : null;
+  const editDate = editRecord ? new Date(editRecord.time || "") : options.initialDate;
   selectedExpenseDateTime = editDate && !Number.isNaN(editDate.getTime()) ? editDate : new Date();
   syncDateTimeTriggerLabel();
   closeDateTimePicker();
@@ -894,6 +925,113 @@ function closeExpenseModal(options = {}) {
   }
 }
 
+function setSmsListOpen(open) {
+  document.body.classList.toggle("sms-list-open", open);
+  smsListButton.setAttribute("aria-expanded", String(open));
+  smsPicker.inert = !open;
+  document.querySelector(".water-key-grid").inert = open;
+  if (!open && pendingSmsRead?.list) {
+    pendingSmsRead = null;
+    smsShortcut.disabled = false;
+  }
+}
+
+function resetExpenseSms() {
+  if (!smsShortcut) return;
+  setSmsListOpen(false);
+  pendingSmsRead = null;
+  smsReceivedAt = null;
+  smsShortcut.disabled = false;
+  smsListButton.disabled = false;
+  smsStatus.textContent = "";
+  smsRows.replaceChildren();
+}
+
+function requestExpenseSms(list) {
+  if (!isQuickExpenseMode || pendingSmsRead) return;
+  pendingSmsRead = {request: ++smsSequence, list};
+  smsShortcut.disabled = true;
+  smsListButton.disabled = !list;
+  if (list) {
+    setSmsListOpen(true);
+    smsRows.scrollTop = 0;
+  }
+  (list ? smsRows : smsStatus).textContent = "正在读取…";
+  notifyWaterEditor("read-expense-sms", pendingSmsRead);
+}
+
+function applyExpenseSms(item) {
+  smsReceivedAt = new Date(item.time);
+  remainingBudgetEl.textContent = item.amount;
+  syncWaterAmountSize();
+  syncQuickExpenseContinueState();
+  smsStatus.textContent = [item.sender, formatSmsTime(smsReceivedAt),
+    item.duplicate ? "可能已记账" : ""].filter(Boolean).join(" · ");
+}
+
+function formatSmsTime(date) {
+  const relative = new Date();
+  for (const label of ["今天", "昨天", "前天"]) {
+    if (date.toDateString() === relative.toDateString()) {
+      return label + " " + formatPickerDisplay(date).slice(-5);
+    }
+    relative.setDate(relative.getDate() - 1);
+  }
+  return formatPickerDisplay(date);
+}
+
+function showExpenseSmsRows(items) {
+  const senders = new Set(items.map(item => item.sender));
+  const rows = items.map(item => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "sms-expense-row";
+    const date = new Date(item.time);
+    const price = document.createElement("span");
+    price.textContent = "¥" + item.amount;
+    const info = document.createElement("span");
+    info.textContent = formatSmsTime(date);
+    const note = document.createElement("small");
+    note.textContent = [senders.size > 1 ? item.sender : "", item.duplicate ? "可能已记账" : ""].filter(Boolean).join(" · ");
+    row.classList.toggle("possible-duplicate", !!item.duplicate);
+    row.append(price, note, info);
+    row.setAttribute("aria-pressed", String(item.time === smsReceivedAt?.getTime()
+      && item.amount === remainingBudgetEl.textContent));
+    row.addEventListener("click", () => {
+      for (const other of smsRows.children) other.setAttribute("aria-pressed", String(other === row));
+      applyExpenseSms(item);
+    });
+    return row;
+  });
+  smsRows.replaceChildren(...rows);
+  smsRows.scrollTop = 0;
+}
+
+function receiveExpenseSms(result) {
+  if (!isQuickExpenseMode || !pendingSmsRead || result?.request !== pendingSmsRead.request) return;
+  const {list} = pendingSmsRead;
+  pendingSmsRead = null;
+  smsShortcut.disabled = false;
+  smsListButton.disabled = false;
+  const errors = {
+    invalidRule: "请先在设置中保存短信记账规则",
+    permission: "请允许读取短信后重试",
+    busy: "正在读取，请稍后重试",
+    missing: "未找到符合规则的消费短信"
+  };
+  const items = result.items?.filter(item => /^[0-9]{1,8}\.[0-9]{2}$/.test(item.amount)
+    && Number(item.amount) > 0 && new Date(item.time).getTime() > 0);
+  if (result.status !== "ok" || !items?.length) {
+    (list ? smsRows : smsStatus).textContent = errors[result.status] || "读取失败，请重试";
+    return;
+  }
+  if (list) showExpenseSmsRows(items);
+  else {
+    setSmsListOpen(false);
+    applyExpenseSms(items[0]);
+  }
+}
+
 function openQuickExpenseEntry() {
   if (isExpenseMode || isQuickExpenseMode || activeMainView !== "home") {
     return;
@@ -921,6 +1059,7 @@ function closeQuickExpenseEntry(options = {}) {
     return;
   }
 
+  resetExpenseSms();
   isQuickExpenseMode = false;
   document.body.classList.remove("quick-expense-mode");
   quickExpenseAmountInput.value = "";
@@ -959,7 +1098,7 @@ function continueQuickExpenseEntry(event) {
   }
 
   document.body.classList.add("quick-expense-committing");
-  openExpenseModal({ initialAmount: amount });
+  openExpenseModal({ initialAmount: amount, initialDate: smsReceivedAt });
   requestAnimationFrame(() => {
     document.body.classList.remove("quick-expense-committing");
   });
@@ -3165,7 +3304,7 @@ function handleDocumentTouchMove(event) {
     return;
   }
 
-  const scrollable = target.closest(".settings-scroll-body, .settings-card, .expense-card, .history-list, .time-wheel-list");
+  const scrollable = target.closest(".settings-scroll-body, .settings-card, .expense-card, .history-list, .time-wheel-list, #smsRows");
   if (!scrollable) {
     event.preventDefault();
     return;
@@ -5137,6 +5276,12 @@ function formatPickerDisplay(date) {
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
   const seconds = String(date.getSeconds()).padStart(2, "0");
+  if (isWaterRecordView) {
+    const now = new Date();
+    const label = date.toDateString() === now.toDateString() ? "今天"
+      : year === now.getFullYear() ? `${month}月${day}日` : `${year}-${month}-${day}`;
+    return `${label} ${hours}:${minutes}`;
+  }
   return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 }
 

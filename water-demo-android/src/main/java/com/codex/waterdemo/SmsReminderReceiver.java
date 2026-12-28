@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.provider.Telephony;
 import android.telephony.SmsMessage;
 
@@ -27,11 +28,14 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
     private static final String ACTION_RECORD = "com.codex.waterdemo.action.RECORD_BANK_SMS_EXPENSE";
     private static final String TOKEN = "notification_token";
     private static final String AMOUNT = "expense_amount";
+    private static final String RECEIVED_AT = "expense_received_at";
     private static final String ENABLED = "enabled";
     private static final String RULE = "rule";
     private static final int REMINDER_ID = 1;
 
     @Override public void onReceive(Context context, Intent intent) {
+        // Capture local delivery before rule evaluation, even without inbox read access.
+        long receivedAt = System.currentTimeMillis();
         if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())
                 || !"on".equals(status(context))) return;
 
@@ -46,7 +50,7 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
             if (part.getMessageBody() != null) body.append(part.getMessageBody());
         }
         String amount = rule.expenseAmount(sender, body.toString());
-        if (amount != null) postReminder(context, amount);
+        if (amount != null) postReminder(context, amount, receivedAt);
     }
 
     static SmsReminderRule getRule(Context context) {
@@ -97,7 +101,7 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
         }
     }
 
-    static String postReminder(Context context, String amount) {
+    private static String postReminder(Context context, String amount, long receivedAt) {
         createChannel(context);
         String status = notificationStatus(context);
         if (!"on".equals(status)) return status;
@@ -107,6 +111,7 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
             .setData(Uri.fromParts("water-sms-reminder", reminder, null))
             .putExtra(TOKEN, notificationToken(context))
             .putExtra(AMOUNT, amount)
+            .putExtra(RECEIVED_AT, receivedAt)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent record = PendingIntent.getActivity(context, 0, open,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
@@ -116,6 +121,7 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
                 .setDefaults(Notification.DEFAULT_SOUND);
         try {
             manager(context).notify(reminder, REMINDER_ID, notification
+                .setWhen(receivedAt)
                 .setSmallIcon(R.drawable.ic_sms_reminder)
                 .setContentTitle("有一笔支出待记账")
                 .setContentText("点此确认金额并选择分类")
@@ -130,15 +136,19 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
         }
     }
 
-    static String takeAmount(Context context, Intent intent) {
+    static Bundle takeReminder(Context context, Intent intent) {
         if (intent == null || !ACTION_RECORD.equals(intent.getAction())) return null;
         String token = preferences(context).getString(TOKEN, "");
         String amount = intent.getStringExtra(AMOUNT);
         if (token.isEmpty() || !token.equals(intent.getStringExtra(TOKEN))
                 || amount == null || !amount.matches("[0-9]{1,8}\\.[0-9]{2}")) return null;
+        Bundle reminder = new Bundle();
+        reminder.putString("amount", amount);
+        reminder.putLong("receivedAt", intent.getLongExtra(RECEIVED_AT, 0L));
+        intent.removeExtra(RECEIVED_AT);
         intent.removeExtra(TOKEN);
         intent.removeExtra(AMOUNT);
-        return amount;
+        return reminder;
     }
 
     static void setEnabled(Context context, boolean enabled) {

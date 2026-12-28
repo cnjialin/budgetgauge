@@ -14,11 +14,27 @@ const theme = [baseTheme, shellTheme].join('\n');
 const motion = await build({entryPoints:['water-v3-motion.js'],bundle:true,write:false,format:'iife',minify:true,target:['chrome100']});
 const motionScript = `<script id="v3Motion">${motion.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`;
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const keypad = `<div id="waterKeypad" aria-label="金额数字键盘"><div class="water-key-grid">${['1','2','3','4','5','6','7','8','9','.','0','backspace'].map(key => `<button type="button" data-amount-key="${key}" aria-label="${key === 'backspace' ? '删除一位' : key}">${key === 'backspace' ? '⌫' : key}</button>`).join('')}</div><button id="quickExpenseContinueBtn" class="quick-expense-continue-btn" type="button" aria-label="继续" disabled>→</button></div>`;
+const smsListButton = `<button type="button" id="toggleSmsList" aria-label="最近消费短信" aria-controls="smsPicker" aria-expanded="false">
+  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true">
+    <path d="M9 6h11M9 12h11M9 18h11"/><path stroke-width="2.8" d="M4 6h.01M4 12h.01M4 18h.01"/>
+  </svg>
+</button>`;
+const smsPicker = `<section id="smsPicker" aria-label="最近消费" inert>
+  <div class="sms-picker-heading">最近消费<span>来自短信</span></div>
+  <div id="smsRows" role="group" aria-label="选择消费"></div>
+</section>`;
+const smsShortcut = `<button type="button" id="readExpenseSms" aria-label="读取最新消费短信">
+  <svg width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+    <path d="M6.5 4h11A3.5 3.5 0 0 1 21 7.5v7a3.5 3.5 0 0 1-3.5 3.5h-7L5 21v-3.35a3.5 3.5 0 0 1-2-3.15v-7A3.5 3.5 0 0 1 6.5 4Z"/>
+    <path d="M7.7 9.2h8.6m-8.6 3.6h5.6"/>
+  </svg>
+</button>`;
+const keypad = `<div id="waterKeypad" aria-label="金额数字键盘"><div class="water-key-grid">${['1','2','3','4','5','6','7','8','9','.','0','backspace'].map(key => `<button type="button" data-amount-key="${key}" aria-label="${key === 'backspace' ? '删除一位' : key}">${key === 'backspace' ? '⌫' : key}</button>`).join('')}</div><div class="water-key-actions">${smsListButton}${smsShortcut}<button id="quickExpenseContinueBtn" class="quick-expense-continue-btn" type="button" aria-label="继续" disabled>→</button></div></div>`;
 let editor = markup.replace(/<link\b[^>]*>/g, '')
   .replace('</body>', '<p id="browseStatus" role="status"></p></body>')
   .replace('<body>', '<body class="water-record-view"><button id="waterQuickCancel" type="button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>')
-  .replace('<div class="record-action-dock"', () => keypad + '<div class="record-action-dock"')
+  .replace('<strong id="remainingBudget">¥0.00</strong>', '$&<output id="expenseSmsStatus"></output>')
+  .replace('<div class="record-action-dock"', () => smsPicker + keypad + '<div class="record-action-dock"')
   .replace('</head>', () => `<style>${css}\n${theme}</style></head>`)
   .replace('<script type="module" src="script.js"></script>', () => `<script>${js}</script>${motionScript}`);
 const source = (await fs.readFile('public/water-demo.html', 'utf8')).replace(/\r\n/g, '\n');

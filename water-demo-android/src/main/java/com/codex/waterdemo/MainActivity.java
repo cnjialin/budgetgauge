@@ -31,16 +31,18 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity implements SensorEventListener {
     private static final int REQUEST_SMS_REMINDER = 43;
     private static final int REQUEST_REMINDER_NOTIFICATIONS = 44;
     private static final int REQUEST_READ_BANK_SMS = 45;
-    private static final int REQUEST_TEST_NOTIFICATIONS = 46;
     private WebView web;
     private SensorManager sensors;
     private Sensor gravitySensor, skySensor;
@@ -55,15 +57,20 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private boolean backPending;
     private float lastKeyboardFraction = -1f;
     private final float[] filtered = new float[3];
-    private String pendingSmsAmount;
+    private final ArrayList<Bundle> pendingSmsReminders = new ArrayList<>();
     private final ExecutorService smsReader = Executors.newSingleThreadExecutor();
-    private boolean readingBankSms;
-    private SmsReminderRule smsTestRule;
+    private int smsReadRequest;
+    private int smsReadLimit;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        pendingSmsAmount = SmsReminderReceiver.takeAmount(this, getIntent());
-        if (pendingSmsAmount == null && state != null) pendingSmsAmount = state.getString("smsAmount");
+        if (state != null) {
+            ArrayList<Bundle> saved = state.getParcelableArrayList("pendingSmsReminders");
+            if (saved != null) pendingSmsReminders.addAll(saved);
+        } else {
+            Bundle reminder = SmsReminderReceiver.takeReminder(this, getIntent());
+            if (reminder != null) pendingSmsReminders.add(reminder);
+        }
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         gravitySensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
         if (gravitySensor == null) gravitySensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
@@ -118,115 +125,107 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        String amount = SmsReminderReceiver.takeAmount(this, intent);
-        if (amount != null) {
-            pendingSmsAmount = amount;
+        Bundle reminder = SmsReminderReceiver.takeReminder(this, intent);
+        if (reminder != null) {
+            pendingSmsReminders.add(reminder);
             deliverSmsReminder();
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putString("smsAmount", pendingSmsAmount);
+        state.putParcelableArrayList("pendingSmsReminders", new ArrayList<>(pendingSmsReminders));
     }
 
     private void deliverSmsReminder() {
-        if (!ready || !resumed || pendingSmsAmount == null) return;
-        String amount = pendingSmsAmount;
-        pendingSmsAmount = null;
-        web.evaluateJavascript("window.waterOpenSmsExpense?.(" + JSONObject.quote(amount) + ")", null);
+        if (!ready || !resumed || pendingSmsReminders.isEmpty()) return;
+        for (Bundle reminder : pendingSmsReminders) {
+            String amount = reminder.getString("amount");
+            long receivedAt = reminder.getLong("receivedAt");
+            web.evaluateJavascript("window.waterOpenSmsExpense?.(" + JSONObject.quote(amount)
+                + "," + receivedAt + ")", null);
+        }
+        pendingSmsReminders.clear();
     }
 
     private void updateSmsReminderStatus() {
         if (ready) web.evaluateJavascript("window.dispatchEvent(new Event('watersmsstatus'))", null);
     }
 
-    private void reportSmsPreview(String status) {
-        if (ready) web.evaluateJavascript(
-            "window.waterSmsPreviewStatus?.(" + JSONObject.quote(status) + ")", null);
+    private void sendExpenseSms(int request, String status, JSONArray rows) {
+        if (ready && !isFinishing() && !isDestroyed()) {
+            web.evaluateJavascript("window.waterExpenseSms?.(" + request + "," + JSONObject.quote(status)
+                + "," + rows + ")", null);
+        }
     }
 
-    private void previewLatestBankSms(String ruleJson) {
-        if (!resumed || readingBankSms) return;
-        smsTestRule = SmsReminderReceiver.decodeRule(ruleJson);
-        if (smsTestRule == null) {
-            reportSmsPreview("invalidRule");
+    private void requestExpenseSms(int request, boolean list) {
+        if (!resumed || smsReadRequest != 0) {
+            sendExpenseSms(request, "busy", new JSONArray());
             return;
         }
+        if (SmsReminderReceiver.getRule(this) == null) {
+            sendExpenseSms(request, "invalidRule", new JSONArray());
+            return;
+        }
+        smsReadRequest = request;
+        smsReadLimit = list ? 20 : 1;
         if (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
-            prepareSmsNotificationTest();
+            readLatestBankExpense();
         } else if (getPreferences(MODE_PRIVATE).getBoolean("requested_bank_sms", false)
                 && !shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)) {
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", getPackageName(), null)));
-            reportSmsPreview("permission");
+            finishExpenseSms("permission");
+            openSmsSettings("permission");
         } else {
             getPreferences(MODE_PRIVATE).edit().putBoolean("requested_bank_sms", true).apply();
             requestPermissions(new String[]{Manifest.permission.READ_SMS}, REQUEST_READ_BANK_SMS);
         }
     }
 
-    private void prepareSmsNotificationTest() {
-        SmsReminderReceiver.createChannel(this);
-        String status = SmsReminderReceiver.notificationStatus(this);
-        if ("on".equals(status)) {
-            readLatestBankExpense();
-        } else if ("notificationPermission".equals(status) && Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && (!getPreferences(MODE_PRIVATE).getBoolean("requested_sms_test_notifications", false)
-                    || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("requested_sms_test_notifications", true).apply();
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_TEST_NOTIFICATIONS);
-        } else {
-            reportSmsPreview(status);
-            openSmsSettings(status);
-        }
+    private void finishExpenseSms(String status) {
+        sendExpenseSms(smsReadRequest, status, new JSONArray());
+        smsReadRequest = 0;
     }
 
     private void readLatestBankExpense() {
-        if (readingBankSms || smsTestRule == null) return;
-        SmsReminderRule rule = smsTestRule;
-        smsTestRule = null;
-        readingBankSms = true;
-        reportSmsPreview("loading");
+        if (smsReadRequest == 0) return;
+        SmsReminderRule rule = SmsReminderReceiver.getRule(this);
+        if (rule == null) {
+            finishExpenseSms("invalidRule");
+            return;
+        }
+        final int limit = smsReadLimit;
         smsReader.execute(() -> {
-            String amount = null;
-            String status = "missing";
             String placeholders = TextUtils.join(",", Collections.nCopies(rule.senders.size(), "?"));
             try (Cursor cursor = getContentResolver().query(Sms.Inbox.CONTENT_URI,
-                    new String[]{Sms.ADDRESS, Sms.BODY}, Sms.ADDRESS + " IN (" + placeholders + ")",
-                    rule.senders.toArray(new String[0]),
-                    Sms.DATE + " DESC, " + Sms._ID + " DESC")) {
+                    new String[]{Sms.ADDRESS, Sms.BODY, Sms.DATE}, Sms.ADDRESS + " IN (" + placeholders + ")",
+                    rule.senders.toArray(new String[0]), Sms.DATE + " DESC, " + Sms._ID + " DESC")) {
                 if (cursor == null) {
-                    status = "failed";
-                } else {
-                    while (!Thread.currentThread().isInterrupted() && cursor.moveToNext()) {
-                        amount = rule.expenseAmount(cursor.getString(0), cursor.getString(1));
-                        if (amount != null) {
-                            break;
-                        }
+                    runOnUiThread(() -> finishExpenseSms("failed"));
+                    return;
+                }
+                JSONArray rows = new JSONArray();
+                while (rows.length() < limit && !Thread.currentThread().isInterrupted() && cursor.moveToNext()) {
+                    String sender = cursor.getString(0);
+                    String amount = rule.expenseAmount(sender, cursor.getString(1));
+                    long received = cursor.getLong(2);
+                    if (amount == null || received <= 0) continue;
+                    // Never expose message bodies to the editor.
+                    rows.put(new JSONObject().put("amount", amount).put("sender", sender).put("time", received));
+                }
+                runOnUiThread(() -> {
+                    if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+                        finishExpenseSms("permission");
+                        return;
                     }
-                }
+                    sendExpenseSms(smsReadRequest, rows.length() == 0 ? "missing" : "ok", rows);
+                    smsReadRequest = 0;
+                });
             } catch (SecurityException denied) {
-                status = "permission";
-            } catch (RuntimeException queryFailed) {
-                status = "failed";
+                runOnUiThread(() -> finishExpenseSms("permission"));
+            } catch (JSONException | RuntimeException failed) {
+                runOnUiThread(() -> finishExpenseSms("failed"));
             }
-            String previewAmount = amount;
-            String previewStatus = status;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                readingBankSms = false;
-                if (previewAmount == null) {
-                    reportSmsPreview(previewStatus);
-                    return;
-                }
-                if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-                    reportSmsPreview("permission");
-                    return;
-                }
-                reportSmsPreview(SmsReminderReceiver.postReminder(this, previewAmount));
-            });
         });
     }
 
@@ -288,8 +287,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     }
 
     public final class SensorBridge {
-        @JavascriptInterface public void previewLatestBankSms(String ruleJson) {
-            runOnUiThread(() -> MainActivity.this.previewLatestBankSms(ruleJson));
+        @JavascriptInterface public void readExpenseSms(int request, boolean list) {
+            if (request > 0) runOnUiThread(() -> requestExpenseSms(request, list));
         }
 
         @JavascriptInterface public String getSmsRule() {
@@ -517,14 +516,9 @@ public final class MainActivity extends Activity implements SensorEventListener 
         if (code == REQUEST_SMS_REMINDER && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED) requestReminderNotifications();
         if (code == REQUEST_SMS_REMINDER || code == REQUEST_REMINDER_NOTIFICATIONS) updateSmsReminderStatus();
-        if (code == REQUEST_READ_BANK_SMS) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) prepareSmsNotificationTest();
-            else reportSmsPreview("permission");
-        }
-        if (code == REQUEST_TEST_NOTIFICATIONS) {
-            updateSmsReminderStatus();
+        if (code == REQUEST_READ_BANK_SMS && smsReadRequest != 0) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) readLatestBankExpense();
-            else reportSmsPreview("notificationPermission");
+            else finishExpenseSms("permission");
         }
     }
 

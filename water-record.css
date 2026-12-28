@@ -48,8 +48,8 @@ body.water-record-view {
 .water-record-view .record-time-field svg, .water-record-view .record-category-field svg { color: #999; }
 .water-record-view .record-status { color: #aaa; }
 .water-record-view .category-wheel { --category-highlight: #252525; --category-divider: #444; background: transparent; box-shadow: none; border-color: #333; }
-.water-record-view .category-divider { background: #333; }
-.water-record-view .category-wheel-center { background: #000; border-color: #444; box-shadow: none; }
+/* Cover the wedge tip with the same solid ink as the page, at every wheel depth. */
+.water-record-view .category-wheel-center { background:var(--water-ink,#000); border-color: #444; box-shadow: none; }
 .water-record-view .category-segment { color: #777; }
 .water-record-view .category-segment.active { color: #fff; }
 .water-record-view .expense-round-btn { background: #111; border: 1px solid #444; color: #fff; box-shadow: none; }
@@ -83,11 +83,13 @@ body.water-record-view {
   left: 50%; transform: translateX(-50%); width: min(84vw, 360px);
   background: #000; padding: 10px 0;
 }
-.water-record-view .water-key-grid {
+.water-record-view .water-key-grid,
+.water-record-view .water-key-actions {
   display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center;
   gap: clamp(8px, 1.5dvh, 14px) 24px; width: 100%;
 }
-.water-record-view .water-key-grid button {
+.water-record-view .water-key-grid button,
+.water-record-view :is(#readExpenseSms,#toggleSmsList) {
   width: min(19vw, 9dvh, 76px); aspect-ratio: 1; border-radius: 50%;
   border: 1px solid #202020; background: #111; color: #fff;
   font: 400 28px system-ui; padding: 0;
@@ -99,16 +101,45 @@ body.water-record-view {
   font-size: 30px;
 }
 .water-record-view #waterKeypad .quick-expense-continue-btn:disabled { pointer-events: none; opacity: .5; }
-.water-record-view.quick-expense-mode .gauge-orb {
-  position: fixed; top: 70px; left: 0; width: 100%; height: calc(42dvh - 70px);
-  transform: none;
+/* Center the amount between the back button and the first digit row.
+   The label and SMS details sit outside the amount's line box. */
+.water-record-view.quick-expense-mode {
+  --key-size: min(19vw, 8.8dvh, 76px);
+  --key-row: clamp(8px, 3.6dvh - 12px, 17px);
+  --key-column: clamp(20px, 8.33vw, 34px);
+  --action-gap: clamp(17px, 5dvh - 11px, 32px);
+  --key-bottom: max(env(safe-area-inset-bottom), clamp(30px, 14dvh - 48px, 78px));
+  --key-top: calc(100dvh - var(--key-bottom) - 5 * var(--key-size) - 3 * var(--key-row) - var(--action-gap));
+  --amount-top: clamp(44px, 7dvh, 66px);
+  --amount-gap: clamp(6px, 1.5dvh, 14px);
 }
-.water-record-view.quick-expense-mode .gauge-center { width: 92%; }
-.water-record-view.quick-expense-mode .gauge-center strong {
-  font-size: clamp(48px, 16vw, 72px); font-weight: 300; letter-spacing: -1px;
+.water-record-view.quick-expense-mode #waterKeypad {
+  bottom: var(--key-bottom); padding: 0; gap: var(--action-gap);
+  width: calc(3 * var(--key-size) + 2 * var(--key-column));
+}
+.water-record-view.quick-expense-mode :is(.water-key-grid, .water-key-actions) {
+  gap: var(--key-row) var(--key-column);
+}
+.water-record-view.quick-expense-mode #waterKeypad button {
+  width: var(--key-size); height: var(--key-size);
+}
+.water-record-view.quick-expense-mode .gauge-orb {
+  position: fixed; top: var(--amount-top); left: 0; width: 100%;
+  height: calc(var(--key-top) - var(--amount-top)); transform: none; aspect-ratio: auto;
+}
+.water-record-view.quick-expense-mode .gauge-center { width: 96%; top: 50%; }
+.water-record-view.quick-expense-mode .center-label {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + var(--amount-gap));
+  font-size: 15px; color: #ffffffcc !important;
+}
+.water-record-view.quick-expense-mode #remainingBudget {
+  font: 300 clamp(48px, 16vw, 72px)/1.1 "Helvetica Neue", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; letter-spacing: -1px; margin: 0;
   cursor: default; user-select: none; -webkit-user-select: none;
 }
-.water-record-view.quick-expense-mode .gauge-center strong:empty::after { color: #666; }
+.water-record-view.quick-expense-mode #remainingBudget::before {
+  content: "¥"; font-size: .73em; margin-right: .16em;
+}
 .water-record-view .record-head-content { max-height: none; overflow: visible; }
 .water-record-view .record-amount-field {
   grid-template-columns: auto minmax(0, auto); justify-content: center; gap: 5px 8px;
@@ -127,12 +158,9 @@ body.water-record-view {
 
 /* The iframe starts hidden: derive all layout dimensions from its live viewport. */
 .water-record-view .gauge-page {
-  --record-ring-size: min(calc(100vw - 24px), calc(var(--app-viewport-height) - 350px), 420px);
+  --record-ring-size: min(86vw, calc(var(--app-viewport-height) - 350px), 420px);
 }
 .water-record-view.quick-expense-mode .record-gauge-content { display: none; }
-.water-record-view.quick-expense-mode .gauge-orb {
-  aspect-ratio: auto; height: calc(40dvh - 70px);
-}
 .water-record-view.quick-expense-mode .gauge-stage,
 .water-record-view.quick-expense-mode .home-gauge-content { min-height: 0; }
 .water-record-view[data-mode="record"] .gauge-orb {
@@ -161,17 +189,16 @@ body.water-record-view {
 .water-record-view .record-category-field input { border-radius:0; }
 .water-record-view .record-category-field input::placeholder {
   font-family:inherit; font-size:inherit; font-weight:inherit; font-style:inherit;
-  letter-spacing:inherit; color:var(--water-muted,#999)!important; opacity:1;
+  letter-spacing:inherit; color:#eee!important; opacity:1;
 }
 .water-record-view .record-amount-label { font-size:.875rem; font-weight:400; line-height:20px; }
 .water-record-view .record-action-dock { bottom: max(32px, env(safe-area-inset-bottom)); }
 .water-record-view .record-status { bottom: 8px; font-size: 12px; }
 .water-record-view[data-mode="record"] .record-head-content { top: 8px; }
 
-body.water-record-view { --page-bg: var(--water-ink,#000); --page-bg-top: var(--water-ink,#000); --page-bg-bottom: var(--water-ink,#000); background: var(--water-ink,#000); }
+body.water-record-view { --record-line:rgba(255,255,255,.44); background:var(--water-ink,#000); }
 .water-record-view .gauge-page,
-.water-record-view #waterKeypad,
-.water-record-view .category-wheel-center { background: var(--water-ink,#000); }
+.water-record-view #waterKeypad { background:transparent; }
 .water-category-settings #waterQuickCancel,
 .water-category-settings .theme-panel,
 .water-category-settings .release-info-body,
@@ -198,23 +225,22 @@ body.water-record-view { --page-bg: var(--water-ink,#000); --page-bg-top: var(--
 
 /* Every dark surface derives from the selected water color. */
 .water-record-view .water-key-grid button,
-.water-record-view .expense-round-btn,
+.water-record-view .expense-round-btn { background:transparent; border-color:var(--record-line); }
 .water-record-view .datetime-picker-card,
 .water-record-view .time-wheel-shell,
 .water-record-view .calendar-nav-btn,
 .water-record-view .expense-btn.ghost { background:var(--water-panel,#111); border-color:var(--water-line,#444); }
-.water-record-view .water-key-grid button:active { background:var(--water-pressed,#303030); }
+.water-record-view .water-key-grid button:active { background:rgba(255,255,255,.15); }
 .water-record-view #waterQuickCancel,
 .water-record-view .record-clear-btn,
-.water-record-view .category-segment { color:var(--water-muted,#888); }
+.water-record-view .category-segment { color:#eee; }
 .water-record-view .category-segment.active { color:#fff; }
 .water-record-view #purposeOptions[data-category-count="8"][data-category-depth="0"] .category-segment { width:23%; height:23%; gap:2px; }
 .water-record-view #purposeOptions[data-category-count="8"][data-category-depth="0"] .category-segment svg { width:clamp(32px,56%,48px); }
 .water-record-view #purposeOptions[data-category-count="8"][data-category-depth="0"] .category-segment span { margin-top:0; font-size:15px; }
-.water-record-view .record-gauge-content .category-wheel { --category-highlight:var(--water-panel,#222); --category-divider:var(--water-line,#444); border-color:var(--water-line,#444); }
-.water-record-view .category-divider,
+.water-record-view .record-gauge-content .category-wheel { --category-highlight:rgba(255,255,255,.18); --category-divider:rgba(255,255,255,.65); border:0; }
 .water-record-view .time-wheel-shell::before { background:var(--water-line,#444); }
-.water-record-view .category-wheel-center { border:1px solid var(--water-line,#444); box-sizing:border-box; z-index:5; }
+.water-record-view .category-wheel-center { border:1px solid var(--record-line); box-sizing:border-box; z-index:5; }
 .water-record-view .expense-round-btn.confirm,
 .water-record-view #waterKeypad .quick-expense-continue-btn,
 .water-record-view .expense-btn.primary { background:#fff; color:var(--water-ink,#000) !important; border-color:#fff; }
@@ -222,13 +248,13 @@ body.water-record-view { --page-bg: var(--water-ink,#000); --page-bg-top: var(--
 .water-record-view .record-amount-label,
 .water-record-view .record-time-label,
 .water-record-view .record-category-label,
-.water-record-view .center-label { color:var(--water-muted,#999) !important; }
+.water-record-view .center-label { color:#eee !important; }
 .water-record-view.quick-expense-mode .gauge-center strong:empty::after { color:var(--water-muted,#888); }
 body.water-inline-dialog { background:transparent !important; }
 .water-inline-dialog .gauge-page, .water-inline-dialog #waterQuickCancel { display:none !important; }
 .water-inline-dialog .settings-card { background:var(--water-ink,#000) !important; border-color:var(--water-line,#444); }
 .water-record-view.quick-expense-mode #waterKeypad,
-.water-record-view.water-amount-editing #waterKeypad { background:var(--water-ink,#000); }
+.water-record-view.water-amount-editing #waterKeypad { background:transparent; }
 .water-record-view .home-gauge-content,
 .water-record-view .gauge-center,
 .water-record-view .quick-expense-continue-btn { transition: none; }
@@ -251,3 +277,85 @@ body.water-inline-dialog { background:transparent !important; }
 .water-page-view #confirmDeleteExpenseBtn { background:var(--water-ink,#000); color:#fff; }
 .water-page-view #deleteConfirmModal .expense-btn:active { opacity:.7; }
 .water-page-view #deleteConfirmModal .expense-btn:focus-visible { outline:2px solid var(--water-ink,#000); outline-offset:4px; }
+
+.water-record-view .record-time-field,
+.water-record-view .record-category-field {
+  position:relative; border-color:rgba(255,255,255,.25); padding-right:21px;
+}
+.water-record-view .record-time-field svg,
+.water-record-view .record-category-field svg { color:#eee; width:20px; height:20px; }
+.water-record-view .record-category-field input,
+.water-record-view .record-time-field .expense-datetime-trigger { text-align:right; }
+.water-record-view .record-time-field::after,
+.water-record-view .record-category-field::after {
+  content:""; position:absolute; right:4px; top:12px; width:7px; height:7px;
+  border:solid rgba(255,255,255,.68); border-width:1.5px 1.5px 0 0; transform:rotate(45deg); pointer-events:none;
+}
+.water-record-view .record-amount-field::after {
+  content:""; grid-column:3; align-self:center; width:18px; height:18px;
+  background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='white' stroke-width='1.6' fill='none' stroke-linejoin='round'%3E%3Cpath d='m3 21 1-5L17 3l4 4L8 20zM14 6l4 4'/%3E%3C/svg%3E");
+}
+.water-record-view .record-amount-field { grid-template-columns:auto minmax(0,auto) 18px; }
+.water-record-view .expense-round-btn:not(.confirm):active { background:rgba(255,255,255,.15); }
+
+.water-record-view :is(#readExpenseSms,#toggleSmsList) {
+  display:none; place-items:center; background:transparent; border-color:var(--record-line);
+}
+.water-record-view.quick-expense-mode #toggleSmsList { display:grid; grid-column:1; }
+.water-record-view.quick-expense-mode #readExpenseSms { display:grid; grid-column:2; }
+.water-record-view #toggleSmsList[aria-expanded="true"] { background:#fff; border-color:white; color:var(--water-ink,#000); }
+.water-record-view :is(#readExpenseSms,#toggleSmsList):active { background:rgba(255,255,255,.15); }
+.water-record-view :is(#readExpenseSms,#toggleSmsList):disabled { opacity:.55; }
+.water-record-view .water-key-actions #quickExpenseContinueBtn { grid-column:2; }
+.water-record-view.quick-expense-mode .water-key-actions #quickExpenseContinueBtn { grid-column:3; }
+.water-record-view #expenseSmsStatus {
+  position:absolute; top:calc(100% + var(--amount-gap)); left:0; width:100%; color:#ffffffb8;
+  font:400 14px/1.35 system-ui,sans-serif; pointer-events:none;
+}
+@media (max-height:650px) {
+  .water-record-view #expenseSmsStatus { font-size:12px; }
+}
+
+/* Swap the digit grid and recent expenses without moving the amount or action row. */
+#smsPicker { display:none; }
+.water-record-view.quick-expense-mode #smsPicker {
+  display:flex; flex-direction:column; position:fixed; z-index:21;
+  top:calc(var(--key-top) - min(24px, 3dvh));
+  bottom:calc(var(--key-bottom) + var(--key-size) + var(--action-gap));
+  width:min(84vw,320px); right:calc((100vw - min(84vw,320px)) / 2);
+  transform:translateX(-100vw); visibility:hidden;
+}
+.water-record-view.quick-expense-mode :is(#smsPicker,.water-key-grid) {
+  transition:transform 440ms cubic-bezier(.22,1,.36,1),visibility 440ms;
+}
+.water-record-view.quick-expense-mode.sms-list-open #smsPicker { transform:none; visibility:visible; }
+.water-record-view.quick-expense-mode.sms-list-open .water-key-grid { transform:translateX(100vw); visibility:hidden; }
+.sms-picker-heading {
+  display:flex; justify-content:space-between; align-items:center; font-size:14px;
+  color:#ffffffd6; height:32px; flex:none;
+}
+.sms-picker-heading span { font-size:13px; color:#ffffffb8; }
+#smsRows {
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; touch-action:pan-y;
+  color:#ffffffcc; font-size:14px; line-height:2; flex:1; min-height:0;
+}
+#smsRows::-webkit-scrollbar { display:none; }
+#smsRows .sms-expense-row {
+  display:grid; grid-template-columns:19px 1fr auto; column-gap:clamp(8px,3.4vw,13px);
+  width:100%; padding:8px 0; min-height:clamp(52px,8dvh,66px); align-items:center;
+  font:400 18px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  background:none; color:white; border:0; border-bottom:1px solid #ffffff29;
+  border-radius:0; text-align:left; touch-action:pan-y;
+}
+#smsRows .sms-expense-row::before {
+  content:""; grid-row:1 / span 2; width:19px; height:19px; border:1px solid #ffffff70;
+  border-radius:50%; box-sizing:border-box;
+}
+#smsRows .sms-expense-row[aria-pressed="true"]::before {
+  background:white center/14px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300105c' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4.5 4.5L19 7'/%3E%3C/svg%3E");
+}
+#smsRows .sms-expense-row span:first-child { grid-column:2; align-self:end; }
+#smsRows .sms-expense-row span:last-child { grid-area:1 / 3 / span 2; color:#ffffffcf; font-size:14px; }
+#smsRows .sms-expense-row small { grid-area:2 / 2; color:#ffffffc0; font-size:11px; align-self:start; overflow-wrap:anywhere; }
+#smsRows .sms-expense-row small:empty { display:none; }
+#smsRows .sms-expense-row.possible-duplicate[aria-pressed="false"] { color:#ffffff90; }

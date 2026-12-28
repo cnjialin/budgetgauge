@@ -45,7 +45,8 @@ assert(env.waterBack()===true);tick(40);assert(env.probe().state==='water'&&env.
 assert(env.waterBack()===false,'Home returns control to Android');
 open();
 env.waterOpenSmsExpense('1;invalid');
-env.waterOpenSmsExpense('128.50');
+const receivedAt = Date.now() - 3600000;
+env.waterOpenSmsExpense('128.50',receivedAt);
 const beforeSms=messages.filter(m=>m.action==='open').length;
 tick(20);
 assert(messages.filter(m=>m.action==='open').length===beforeSms,'A reminder must preserve an open draft');
@@ -53,6 +54,7 @@ send('cancel');
 tick(100);
 const smsOpen=messages.filter(m=>m.action==='open');
 assert(smsOpen.length===beforeSms+1 && smsOpen.at(-1).amount==='128.50','Reminder prefills its amount once the draft closes');
+assert.equal(smsOpen.at(-1).receivedAt,receivedAt,'A queued notification must keep its original receipt time');
 assert(!store.has('water-demo-records'),'Opening a reminder must not create a record');
 send('cancel');tick(40);
 env.settingsTest.open();tick(40);assert(env.waterBack()===true);tick(40);assert(env.probe().settingsProgress===0);

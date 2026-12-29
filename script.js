@@ -169,6 +169,7 @@ let pendingDeleteCategoryPath = null;
 let pendingAddCategoryParentPath = null;
 let selectedPurpose = "";
 let selectedCategoryPath = [];
+let appendCategoryDetail = false;
 let currentCategoryNodes = [];
 let currentCategoryPath = [];
 let currentCategoryDepth = 0;
@@ -188,6 +189,7 @@ let isBudgetOnlySettingsMode = false;
 let activeMainView = "home";
 let isExpenseMode = false;
 let isQuickExpenseMode = false;
+let editingDraftAmount = false;
 const smsShortcut = document.querySelector("#readExpenseSms");
 const smsStatus = document.querySelector("#expenseSmsStatus");
 const smsListButton = document.querySelector("#toggleSmsList");
@@ -496,6 +498,12 @@ async function initialize() {
   expenseAmountInput.addEventListener("keydown", handleExpenseInputKeydown);
   expensePurposeInput.addEventListener("keydown", handleExpenseInputKeydown);
   expensePurposeInput.addEventListener("input", syncPurposeSelection);
+  expensePurposeInput.addEventListener("click", () => {
+    if (!appendCategoryDetail) return;
+    appendCategoryDetail = false;
+    const end = expensePurposeInput.value.length;
+    expensePurposeInput.setSelectionRange(end, end);
+  });
   pickerPrevMonthBtn.addEventListener("click", () => stepDateTimePicker("month", -1));
   pickerNextMonthBtn.addEventListener("click", () => stepDateTimePicker("month", 1));
   dateTimePickerModal.addEventListener("click", handleDateTimePickerBackdropClick);
@@ -584,14 +592,22 @@ async function initialize() {
         } else handleWaterAmountKey(key);
       }
     });
+    document.addEventListener("water-discard-amount", () => {
+      if (editingDraftAmount) restoreDraftAmount(false);
+    });
     document.querySelector("#waterQuickCancel")?.addEventListener("click", () => {
       if (!smsPicker.inert) setSmsListOpen(false);
+      else if (editingDraftAmount) restoreDraftAmount(false);
       else notifyWaterEditor("cancel");
     });
     window.addEventListener("message", (event) => {
       if (event.source !== parent || event.data?.channel !== "water-editor") return;
       if (event.data.action === "close-sms-list") {
         setSmsListOpen(false);
+        return;
+      }
+      if (event.data.action === "sms-enabled") {
+        setExpenseSmsEnabled(event.data.enabled);
         return;
       }
       if (event.data.action === "expense-sms") {
@@ -680,6 +696,7 @@ async function initialize() {
         closeReleaseInfoBtn.setAttribute("aria-label","返回设置");
       }
       if (event.data.action === "open") {
+        setExpenseSmsEnabled(event.data.smsEnabled);
         document.body.classList.remove("water-inline-dialog");
         document.body.classList.remove("water-category-settings");
         hidePageView(releaseInfoModal);
@@ -911,6 +928,8 @@ function closeExpenseModal(options = {}) {
     if (!waterSavePending) notifyWaterEditor("cancel");
     return;
   }
+  editingDraftAmount = false;
+  document.body.classList.remove("editing-draft-amount");
   closeDateTimePicker();
   isExpenseMode = false;
   editingExpenseRecord = null;
@@ -942,14 +961,22 @@ function resetExpenseSms() {
   pendingSmsRead = null;
   smsReceivedAt = null;
   smsShortcut.disabled = false;
+  smsShortcut.setAttribute("aria-pressed", "false");
   smsListButton.disabled = false;
   smsStatus.textContent = "";
   smsRows.replaceChildren();
 }
 
+function setExpenseSmsEnabled(enabled) {
+  if (!smsShortcut) return;
+  if (!enabled) resetExpenseSms();
+  smsShortcut.hidden = smsListButton.hidden = !enabled;
+}
+
 function requestExpenseSms(list) {
-  if (!isQuickExpenseMode || pendingSmsRead) return;
+  if (!isQuickExpenseMode || pendingSmsRead || smsShortcut.hidden) return;
   pendingSmsRead = {request: ++smsSequence, list};
+  smsShortcut.setAttribute("aria-pressed", String(!list));
   smsShortcut.disabled = true;
   smsListButton.disabled = !list;
   if (list) {
@@ -999,6 +1026,7 @@ function showExpenseSmsRows(items) {
       && item.amount === remainingBudgetEl.textContent));
     row.addEventListener("click", () => {
       for (const other of smsRows.children) other.setAttribute("aria-pressed", String(other === row));
+      smsShortcut.setAttribute("aria-pressed", "false");
       applyExpenseSms(item);
     });
     return row;
@@ -1014,14 +1042,16 @@ function receiveExpenseSms(result) {
   smsShortcut.disabled = false;
   smsListButton.disabled = false;
   const errors = {
+    disabled: "短信记账已关闭",
     invalidRule: "请先在设置中保存短信记账规则",
-    permission: "请允许读取短信后重试",
+    permission: "请在系统设置中允许读取和接收短信",
     busy: "正在读取，请稍后重试",
     missing: "未找到符合规则的消费短信"
   };
   const items = result.items?.filter(item => /^[0-9]{1,8}\.[0-9]{2}$/.test(item.amount)
     && Number(item.amount) > 0 && new Date(item.time).getTime() > 0);
   if (result.status !== "ok" || !items?.length) {
+    smsShortcut.setAttribute("aria-pressed", "false");
     (list ? smsRows : smsStatus).textContent = errors[result.status] || "读取失败，请重试";
     return;
   }
@@ -1097,8 +1127,18 @@ function continueQuickExpenseEntry(event) {
     return;
   }
 
+  if (editingDraftAmount) {
+    restoreDraftAmount(true);
+    return;
+  }
+  if (isWaterRecordView) document.dispatchEvent(new Event("water-leave-keypad"));
   document.body.classList.add("quick-expense-committing");
+  const displayed = remainingBudgetEl.textContent;
   openExpenseModal({ initialAmount: amount, initialDate: smsReceivedAt });
+  if (isWaterRecordView && Number(displayed) === amount) {
+    expenseAmountInput.value = displayed.replace(/\.$/, "");
+    syncWaterAmountSize();
+  }
   requestAnimationFrame(() => {
     document.body.classList.remove("quick-expense-committing");
   });
@@ -1120,6 +1160,7 @@ function handleQuickExpenseInputKeydown(event) {
 
   if (event.key === "Escape") {
     event.preventDefault();
+    if (editingDraftAmount) { restoreDraftAmount(false); return; }
     if (isWaterRecordView) { notifyWaterEditor("cancel"); return; }
     closeQuickExpenseEntry();
   }
@@ -1182,7 +1223,42 @@ function handleRecordAmountClick() {
   focusExpenseAmountInput();
 }
 
+// Only switch the editing surface. Keep the live category tree and date picker state.
+function editDraftAmount() {
+  if (waterSavePending || editingDraftAmount) return;
+  document.dispatchEvent(new Event("water-leave-classification"));
+  editingDraftAmount = true;
+  isExpenseMode = false;
+  delete document.body.dataset.mode;
+  document.body.classList.add("editing-draft-amount");
+  openQuickExpenseEntry();
+  remainingBudgetEl.textContent = expenseAmountInput.value;
+  syncWaterAmountSize();
+  syncQuickExpenseContinueState();
+}
+
+function restoreDraftAmount(apply) {
+  document.dispatchEvent(new Event("water-leave-keypad"));
+  if (apply) {
+    expenseAmountInput.value = remainingBudgetEl.textContent.replace(/\.$/, "");
+    if (smsReceivedAt) {
+      selectedExpenseDateTime = smsReceivedAt;
+      syncDateTimeTriggerLabel();
+    }
+  }
+  editingDraftAmount = false;
+  document.body.classList.remove("editing-draft-amount");
+  isExpenseMode = true;
+  document.body.dataset.mode = "record";
+  closeQuickExpenseEntry({ render:false, focus:false });
+  syncWaterAmountSize();
+}
+
 function focusExpenseAmountInput() {
+  if (isWaterRecordView && !isWaterPageView && isExpenseMode) {
+    editDraftAmount();
+    return;
+  }
   if (isWaterRecordView) {
     document.body.classList.add("water-amount-editing");
     quickExpenseContinueBtn.disabled = Number(expenseAmountInput.value) <= 0;
@@ -3061,6 +3137,7 @@ function getCategoryPosition(angle, radius) {
 }
 
 function resetCategoryState() {
+  appendCategoryDetail = false;
   selectedPurpose = "";
   selectedCategoryPath = [];
   currentCategoryPath = [];
@@ -3069,6 +3146,7 @@ function resetCategoryState() {
 }
 
 function setCategorySelectionFromPath(path) {
+  appendCategoryDetail = false;
   const normalizedPath = Array.isArray(path)
     ? path.map((item) => String(item || "").trim()).filter(Boolean)
     : [];
@@ -3091,7 +3169,7 @@ function selectCategoryNode(category) {
   const nextPath = [...currentCategoryPath, category.label];
   selectedCategoryPath = nextPath;
   selectedPurpose = category.label;
-  expensePurposeInput.value = formatCategoryPathInput(nextPath);
+  fillCategoryPrefix(nextPath);
 
   const children = getCategoryChildren(category);
   if (children.length && nextPath.length < 3) {
@@ -3106,12 +3184,17 @@ function selectCategoryNode(category) {
 }
 
 function syncPurposeSelection() {
-  const current = expensePurposeInput.value.trim();
+  appendCategoryDetail = false;
   selectedCategoryPath = [];
   currentCategoryPath = [];
   currentCategoryDepth = 0;
   selectedPurpose = "";
   updatePurposeChips();
+}
+
+function fillCategoryPrefix(path) {
+  expensePurposeInput.value = formatCategoryPathInput(path);
+  appendCategoryDetail = isWaterRecordView && path.length > 0;
 }
 
 function formatCategoryPathInput(path) {
@@ -3127,7 +3210,7 @@ function stepCategoryBack() {
   currentCategoryDepth = currentCategoryPath.length;
   selectedCategoryPath = [...currentCategoryPath];
   selectedPurpose = "";
-  expensePurposeInput.value = formatCategoryPathInput(selectedCategoryPath);
+  fillCategoryPrefix(selectedCategoryPath);
   renderCategoryWheel(getCategoryNodesForPath(currentCategoryPath), { animate: true });
 }
 
@@ -3244,6 +3327,7 @@ function handleDocumentKeydown(event) {
   }
 
   if (event.key === "Escape" && isQuickExpenseMode) {
+    if (editingDraftAmount) { restoreDraftAmount(false); return; }
     if (isWaterRecordView) { notifyWaterEditor("cancel"); return; }
     closeQuickExpenseEntry();
     return;
@@ -3329,13 +3413,10 @@ function handleDocumentTouchMove(event) {
 }
 
 function openDateTimePicker() {
-  const now = new Date();
-  selectedExpenseDateTime = now;
-  syncDateTimeTriggerLabel();
   dateTimePickerModal.hidden = false;
   document.body.classList.add("datetime-picker-open");
   requestAnimationFrame(() => {
-    fillDateTimePicker(now);
+    if (!dateTimePickerModal.hidden) fillDateTimePicker(selectedExpenseDateTime);
   });
 }
 

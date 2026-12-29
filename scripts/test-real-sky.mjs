@@ -130,6 +130,25 @@ try {
   assert(yaw()>170&&yaw()<175,'A rendering stall must not snap across the angle wrap');
   for(let i=0;i<50;i++)drawFrame();
   expectPose(pose());
+  heading+=10;
+  drawFrame(110);
+  for(let i=1;i<=30;i++){
+    const previous=yaw();
+    heading+=3;
+    drawFrame();
+    assert(yaw()-previous>=2.99,'New motion must pass through during stall recovery');
+    if(i>=12)expectPose(pose());
+  }
+  window.WaterRealSky.pauseOrientation();
+  drawFrame(560);
+  heading-=5;
+  drawFrame();
+  expectPose(pose());
+  for(let i=0;i<20;i++){
+    heading-=2;
+    drawFrame(8);
+    expectPose(pose());
+  }
 } finally {
   nodes.realSkyToggle.checked=false;nodes.realSkyToggle.change();
   SkyRenderer.prototype.draw=drawStars;

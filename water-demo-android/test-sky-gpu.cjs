@@ -1,9 +1,9 @@
-const {chromium}=require('C:/Users/asus/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const {build}=require('esbuild');
 const fs=require('fs');const assert=require('assert/strict');
 (async()=>{
  const bundle=await build({entryPoints:['sky-gpu-scene.js'],bundle:true,write:false,format:'iife',globalName:'GPUScene'});
- const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true});
  try{
   const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});
   const source=fs.readFileSync('outputs/water-demo.html','utf8');const texture=source.match(/<script id="galaxyTexture"[^>]*>[\s\S]*?<\/script>/)[0];
@@ -39,6 +39,14 @@ const fs=require('fs');const assert=require('assert/strict');
    const maskedComposites=composites-beforeMasked,maskedStarDraws=draws.filter(d=>d[0]===gl.POINTS).length,maskError=gl.getError();
    ctx.clearRect(0,0,390,844);scene.draw(ctx,m,0,390,844,time,location,rows,true,false,null,null,water,'#854536');
    const brown=Array.from(ctx.getImageData(195,420,1,1).data);
+   draws=[];
+   const raised=water.map(p=>({x:p.x,y:p.y-100}));
+   ctx.clearRect(0,0,390,844);
+   if(!scene.reuseSky(ctx,390,844,raised,'#00105c')||draws.some(d=>d[0]===gl.POINTS))throw Error('Expected cached sky');
+   const pixel=Array.from(ctx.getImageData(195,420,1,1).data);
+   ctx.clearRect(0,0,390,844);
+   scene.draw(ctx,m,0,390,844,time,location,rows,true,false,null,null,raised,'#00105c');
+   if(pixel.some((v,i)=>v!==ctx.getImageData(195,420,1,1).data[i])||scene.reuseSky(ctx,390,800,raised,'#00105c'))throw Error('Incorrect water mask or stale size');
    const extension=gl.getExtension('WEBGL_lose_context');
    const eventOnce=name=>new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error(name+' timeout')),5000);scene.canvas.addEventListener(name,()=>{clearTimeout(timeout);resolve();},{once:true});});
    const lost=eventOnce('webglcontextlost');extension.loseContext();await lost;

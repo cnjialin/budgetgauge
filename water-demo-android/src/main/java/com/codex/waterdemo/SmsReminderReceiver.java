@@ -137,7 +137,7 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
     }
 
     static Bundle takeReminder(Context context, Intent intent) {
-        if (intent == null || !ACTION_RECORD.equals(intent.getAction())) return null;
+        if (!isEnabled(context) || intent == null || !ACTION_RECORD.equals(intent.getAction())) return null;
         String token = preferences(context).getString(TOKEN, "");
         String amount = intent.getStringExtra(AMOUNT);
         if (token.isEmpty() || !token.equals(intent.getStringExtra(TOKEN))
@@ -152,7 +152,9 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
     }
 
     static void setEnabled(Context context, boolean enabled) {
-        preferences(context).edit().putBoolean(ENABLED, enabled).apply();
+        SharedPreferences.Editor editor = preferences(context).edit().putBoolean(ENABLED, enabled);
+        if (!enabled) editor.remove(TOKEN);
+        editor.apply();
         if (enabled) createChannel(context);
         else {
             for (android.service.notification.StatusBarNotification notification : manager(context).getActiveNotifications()) {
@@ -164,9 +166,18 @@ public final class SmsReminderReceiver extends BroadcastReceiver {
         }
     }
 
+    static boolean isEnabled(Context context) {
+        return preferences(context).getBoolean(ENABLED, false);
+    }
+
+    static boolean hasSmsPermissions(Context context) {
+        return context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+            && context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED;
+    }
+
     static String status(Context context) {
-        if (!preferences(context).getBoolean(ENABLED, false)) return "off";
-        if (context.checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
+        if (!isEnabled(context)) return "off";
+        if (!hasSmsPermissions(context)) {
             return "smsPermission";
         }
         return notificationStatus(context);

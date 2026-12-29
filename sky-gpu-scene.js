@@ -75,6 +75,15 @@ export class SkyGPUScene{
   this.onRestored=()=>{this.cube=null;this.cubeFailed=false;this.solar=null;this.composite=null;this.targetFramebuffer=null;this.lost=false;};
   this.canvas.addEventListener('webglcontextlost',this.onLost);this.canvas.addEventListener('webglcontextrestored',this.onRestored);
  }
+ // The offscreen color texture survives presentation. Only the water mask moves.
+ reuseSky(ctx,width,height,waterPoints,outsideColor){
+  if(!this.composite||this.disposed||this.lost||this.gl.isContextLost())return false;
+  const ratio=Math.min(2,globalThis.devicePixelRatio||1);
+  if(this.composite.width!==Math.round(width*ratio)||this.composite.height!==Math.round(height*ratio))return false;
+  this.composite.finish(waterPoints,width,height,outsideColor,null,this.cube);
+  ctx.drawImage(this.canvas,0,0,width,height);
+  return true;
+ }
  draw(ctx,m,angle,width,height,time,location,rows,starsEnabled,galaxyEnabled,solar,fallback,waterPoints,outsideColor,lens){
   if(this.disposed||this.lost||this.gl.isContextLost())return false;
   const gl=this.gl,ratio=Math.min(2,globalThis.devicePixelRatio||1),w=Math.round(width*ratio),h=Math.round(height*ratio);

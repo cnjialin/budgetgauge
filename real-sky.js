@@ -6,6 +6,13 @@ import {GPUStarRenderer} from './sky-stars-gpu.js';
 import {SkyGPUScene} from './sky-gpu-scene.js';
 import {SkyCanvasComposite} from './sky-canvas-composite.js';
 const RAD=Math.PI/180;
+// Compose unit quaternions in [x,y,z,w] order. The output may alias either input.
+function composePose([x,y,z,w],[a,b,c,d],out){
+  out[0]=w*a+x*d+y*c-z*b;
+  out[1]=w*b-x*c+y*d+z*a;
+  out[2]=w*c+x*b-y*a+z*d;
+  out[3]=w*d-x*a-y*b-z*c;
+}
 const starColor=bv=>bv===''?'#e7eeff':Number(bv)>.9?'#ffdab1':Number(bv)<.1?'#c8dcff':'#fff4df';
 const starRadius=mag=>Math.max(.35,2.4*Math.pow(10,-.12*(mag+1.5)));
 const starAlpha=mag=>Math.max(.3,Math.min(1,1.6*Math.pow(10,-.13*(mag-1))));
@@ -67,8 +74,9 @@ export function installSky() {
   let canvasComposite=null,simulatedComposite=null;
   const wanted=()=>enabled||solarEnabled||galaxyEnabled;
   let rotation=null,targetRotation=null,lastDraw=0;
-  let jumpPending=false,catchingUp=false;
-  let orientationPaused=false,orientationResumedAt=-Infinity;
+  let jumpPending=false,orientationPaused=false,acceptedPose=null;
+  const offsetPose=new Float64Array(4);
+  let correctionStart=0,correctionDuration=0;
   let lastSnapshot='';
   const smoothedMatrix=new Float64Array(9),correctedMatrix=new Float64Array(9);
   let location=null,declination=0,lastEpoch=0,watch=null,generation=0,sensorTimeout=0;
@@ -100,8 +108,8 @@ export function installSky() {
   }
   function stop() {
     active=false;generation++;matrix=null;rotation=targetRotation=null;lastDraw=0;lastSnapshot='';clearTimeout(sensorTimeout);
-    jumpPending=catchingUp=false;
-    orientationPaused=false;orientationResumedAt=-Infinity;
+    jumpPending=orientationPaused=false;
+    acceptedPose=null;correctionDuration=0;
     removeEventListener('watersky',receive);removeEventListener('deviceorientationabsolute',receive);removeEventListener('deviceorientation',receive);
     native?.setSkyEnabled?.(false);
     if(watch!==null){navigator.geolocation?.clearWatch(watch);watch=null;}
@@ -191,8 +199,16 @@ export function installSky() {
     },
     get simulatedEnabled(){return simulatedEnabled;},
     get outsideEnabled(){return outsideEnabled;},
-    get solarEnabled(){return solarEnabled;},get galaxyEnabled(){return galaxyEnabled;},draw(ctx,width,height,fallback,waterPoints,outsideColor,lens){
+    get solarEnabled(){return solarEnabled;},get galaxyEnabled(){return galaxyEnabled;},draw(ctx,width,height,fallback,waterPoints,outsideColor,lens,holdSky=false){
     if(!active||!location){if(!enabled)fallback?.();return;}
+    if(holdSky && !lens && waterPoints && enabled && gpuScene && !gpuUnavailable){
+      try{
+        if(gpuScene.reuseSky(ctx,width,height,waterPoints,outsideColor)){
+          orientationPaused=true;
+          return;
+        }
+      }catch{gpuScene.dispose();gpuScene=null;gpuUnavailable=true;}
+    }
     // Pull at the moment of drawing: native push messages can be a frame late.
     if(native?.getSkyRotation){
       const snapshot=native.getSkyRotation();
@@ -204,36 +220,36 @@ export function installSky() {
     const now=Date.now();
     const frameTime=performance.now();
     const elapsed=lastDraw?(frameTime-lastDraw)/1000:1/60;
-    let dt=Math.min(.05,elapsed);
     lastDraw=frameTime;
-    if(orientationPaused){
-      orientationPaused=false;
-      jumpPending=catchingUp=false;
-      orientationResumedAt=frameTime;
-      dt=0;
-    }
-    // Start at the last drawn pose, then regain normal tracking over one second.
-    const recovery=Math.max(0,1-(frameTime-orientationResumedAt)/1000);
-    const response=.008+.82*recovery**2;
-    let amount=1-Math.exp(-dt/response);
-    // Preserve ordinary tracking and the existing settings transition. A
-    // single bad compass sample must not swing the whole sky for one frame.
-    if(recovery===0){
-      let dot=0;
-      for(let i=0;i<4;i++)dot+=rotation[i]*targetRotation[i];
-      const gap=2*Math.acos(Math.min(1,Math.abs(dot)));
-      if(gap<2*RAD)catchingUp=false;
-      if(!catchingUp&&elapsed>.08&&gap>3*RAD)catchingUp=true;
-      if(!catchingUp&&gap>12*RAD){
-        if(!jumpPending){jumpPending=true;amount=0;}
-        else{jumpPending=false;catchingUp=true;}
-      }else jumpPending=false;
-      if(catchingUp){
-        const step=Math.min(dt,.02);
-        amount=Math.min(1-Math.exp(-step/.065),240*RAD*step/gap);
+    // Compare successive sensor samples, never the already corrected display pose.
+    let dot=0;
+    if(acceptedPose)for(let i=0;i<4;i++)dot+=acceptedPose[i]*targetRotation[i];
+    const gap=acceptedPose?2*Math.acos(Math.min(1,Math.abs(dot))):0;
+    const stalled=elapsed>.08&&gap>3*RAD;
+    if(!orientationPaused&&!stalled&&gap>12*RAD&&!jumpPending){
+      jumpPending=true; // Ignore a single compass spike.
+    }else{
+      if(orientationPaused||stalled||gap>12*RAD){
+        // Fade only the pre-existing offset. New phone motion passes through
+        // immediately, even during recovery or a long continuous turn.
+        const [x,y,z,w]=targetRotation;
+        composePose(rotation,[-x,-y,-z,w],offsetPose);
+        const angle=2*Math.acos(Math.min(1,Math.abs(offsetPose[3])));
+        const remaining=correctionStart+correctionDuration-frameTime;
+        correctionDuration=orientationPaused?1000:Math.max(180,remaining,angle/(160*RAD)*1000);
+        correctionStart=frameTime-(orientationPaused?0:Math.min(16,elapsed*1000));
       }
+      jumpPending=orientationPaused=false;
+      acceptedPose=targetRotation;
     }
-    let m=interpolateRotation(rotation,targetRotation,amount,smoothedMatrix);
+    let amount=1;
+    if(correctionDuration){
+      const t=Math.min(1,(frameTime-correctionStart)/correctionDuration);
+      composePose(offsetPose,acceptedPose,rotation);
+      amount=t*t*(3-2*t);
+      if(t===1)correctionDuration=0;
+    }
+    let m=interpolateRotation(rotation,acceptedPose,amount,smoothedMatrix);
     if(nativeMatrix&&declination){const c=Math.cos(declination*RAD),s=Math.sin(declination*RAD);correctedMatrix.set(m);for(let i=0;i<3;i++){correctedMatrix[i]=c*m[i]+s*m[i+3];correctedMatrix[i+3]=-s*m[i]+c*m[i+3];}m=correctedMatrix;}
     const angle=(screen.orientation?.angle??window.orientation??0)*RAD;
     if(solarEnabled&&!solarUnavailable){

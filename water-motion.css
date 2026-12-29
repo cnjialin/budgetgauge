@@ -44,3 +44,23 @@ main > section button:active, .water-record-view button:active { scale:.96; }
     transition-duration:.001ms!important; scroll-behavior:auto!important;
   }
 }
+
+/* The step animation owns visibility, including the first composited frame. */
+.water-record-view .record-action-dock,
+.water-record-view .record-gauge-content { transition:none; }
+.entry-motion-copy { position:fixed; inset:0; pointer-events:none; z-index:9; overflow:hidden; }
+.entry-motion-copy > * { pointer-events:none!important; }
+.entry-motion-copy .record-gauge-content { display:grid!important; }
+.entry-motion-copy .category-wheel-center { display:grid; }
+.entry-motion-copy > [data-motion-copy="smsPicker"] { display:flex; flex-direction:column; }
+.entry-motion-copy > [data-motion-copy="smsPicker"] [data-motion-copy="smsRows"] { overflow:hidden; }
+.entry-motion-copy > [data-motion-copy="readExpenseSms"],
+.entry-motion-copy > [data-motion-copy="toggleSmsList"] {
+  display:grid; place-items:center; padding:0; border:1px solid var(--record-line);
+  border-radius:50%; color:white; background:transparent;
+}
+.entry-motion-copy > :is([aria-expanded="true"],[aria-pressed="true"]) { color:var(--water-ink)!important; background:white!important; }
+.water-record-view #waterKeypad .returning-arrow { font-size:0; }
+.water-record-view #waterKeypad .returning-arrow svg {
+  width:34px; height:34px; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; fill:none;
+}

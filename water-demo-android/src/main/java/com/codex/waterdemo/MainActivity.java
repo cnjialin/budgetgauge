@@ -15,6 +15,7 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.provider.Settings;
 import android.provider.Telephony.Sms;
 import android.text.TextUtils;
@@ -40,17 +41,21 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity implements SensorEventListener {
-    private static final int REQUEST_SMS_REMINDER = 43;
+    private static final int REQUEST_SMS_PERMISSIONS = 43;
     private static final int REQUEST_REMINDER_NOTIFICATIONS = 44;
-    private static final int REQUEST_READ_BANK_SMS = 45;
+    private static final String[] SMS_PERMISSIONS = {
+        Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS
+    };
     private WebView web;
     private SensorManager sensors;
-    private Sensor gravitySensor, skySensor;
+    private Sensor gravitySensor, skySensor, gameSensor;
     private boolean skyEnabled;
     private boolean skyRegistered, gravityRegistered;
     private volatile String latestSkyRotation = "";
     private android.location.LocationManager skyLocations;
     private android.location.LocationListener skyLocationListener;
+    private final SkyHeading skyHeading = new SkyHeading();
+    private final float[] sensorRotation = new float[9];
     private final float[] skyRotation = new float[9];
     private boolean enabled, resumed, ready, initialized;
     private long lastFrame;
@@ -60,7 +65,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private final ArrayList<Bundle> pendingSmsReminders = new ArrayList<>();
     private final ExecutorService smsReader = Executors.newSingleThreadExecutor();
     private int smsReadRequest;
-    private int smsReadLimit;
+    private CancellationSignal smsQuery;
+    private volatile boolean smsRevocationPending;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -74,6 +80,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         gravitySensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
         if (gravitySensor == null) gravitySensor = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        gameSensor = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
         skySensor = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         if (skySensor == null) skySensor = sensors.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR);
         web = new WebView(this);
@@ -139,6 +146,10 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void deliverSmsReminder() {
         if (!ready || !resumed || pendingSmsReminders.isEmpty()) return;
+        if (!SmsReminderReceiver.isEnabled(this)) {
+            pendingSmsReminders.clear();
+            return;
+        }
         for (Bundle reminder : pendingSmsReminders) {
             String amount = reminder.getString("amount");
             long receivedAt = reminder.getLong("receivedAt");
@@ -146,6 +157,25 @@ public final class MainActivity extends Activity implements SensorEventListener 
                 + "," + receivedAt + ")", null);
         }
         pendingSmsReminders.clear();
+    }
+
+    private boolean hasAnySmsPermission() {
+        return checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+            || checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // Also migrate users who disabled reminders before manual inbox access was gated.
+    private void releaseSmsPermissionsIfOff() {
+        if (SmsReminderReceiver.isEnabled(this) || !hasAnySmsPermission()) return;
+        if (Build.VERSION.SDK_INT >= 33 && !smsRevocationPending) {
+            try {
+                revokeSelfPermissionsOnKill(java.util.Arrays.asList(SMS_PERMISSIONS));
+                smsRevocationPending = true;
+            } catch (SecurityException | IllegalArgumentException unavailable) {
+                // Offer Android's permission settings if self-revocation is unavailable.
+                smsRevocationPending = false;
+            }
+        }
     }
 
     private void updateSmsReminderStatus() {
@@ -160,52 +190,39 @@ public final class MainActivity extends Activity implements SensorEventListener 
     }
 
     private void requestExpenseSms(int request, boolean list) {
+        if (!SmsReminderReceiver.isEnabled(this)) {
+            sendExpenseSms(request, "disabled", new JSONArray());
+            return;
+        }
         if (!resumed || smsReadRequest != 0) {
             sendExpenseSms(request, "busy", new JSONArray());
             return;
         }
-        if (SmsReminderReceiver.getRule(this) == null) {
+        if (!SmsReminderReceiver.hasSmsPermissions(this)) {
+            sendExpenseSms(request, "permission", new JSONArray());
+            return;
+        }
+        SmsReminderRule rule = SmsReminderReceiver.getRule(this);
+        if (rule == null) {
             sendExpenseSms(request, "invalidRule", new JSONArray());
             return;
         }
         smsReadRequest = request;
-        smsReadLimit = list ? 20 : 1;
-        if (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
-            readLatestBankExpense();
-        } else if (getPreferences(MODE_PRIVATE).getBoolean("requested_bank_sms", false)
-                && !shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)) {
-            finishExpenseSms("permission");
-            openSmsSettings("permission");
-        } else {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("requested_bank_sms", true).apply();
-            requestPermissions(new String[]{Manifest.permission.READ_SMS}, REQUEST_READ_BANK_SMS);
-        }
-    }
-
-    private void finishExpenseSms(String status) {
-        sendExpenseSms(smsReadRequest, status, new JSONArray());
-        smsReadRequest = 0;
-    }
-
-    private void readLatestBankExpense() {
-        if (smsReadRequest == 0) return;
-        SmsReminderRule rule = SmsReminderReceiver.getRule(this);
-        if (rule == null) {
-            finishExpenseSms("invalidRule");
-            return;
-        }
-        final int limit = smsReadLimit;
+        final int limit = list ? 20 : 1;
+        final CancellationSignal query = new CancellationSignal();
+        smsQuery = query;
         smsReader.execute(() -> {
+            if (query.isCanceled()) return;
             String placeholders = TextUtils.join(",", Collections.nCopies(rule.senders.size(), "?"));
             try (Cursor cursor = getContentResolver().query(Sms.Inbox.CONTENT_URI,
                     new String[]{Sms.ADDRESS, Sms.BODY, Sms.DATE}, Sms.ADDRESS + " IN (" + placeholders + ")",
-                    rule.senders.toArray(new String[0]), Sms.DATE + " DESC, " + Sms._ID + " DESC")) {
+                    rule.senders.toArray(new String[0]), Sms.DATE + " DESC, " + Sms._ID + " DESC", query)) {
                 if (cursor == null) {
-                    runOnUiThread(() -> finishExpenseSms("failed"));
+                    runOnUiThread(() -> { if (!query.isCanceled()) finishExpenseSms("failed"); });
                     return;
                 }
                 JSONArray rows = new JSONArray();
-                while (rows.length() < limit && !Thread.currentThread().isInterrupted() && cursor.moveToNext()) {
+                while (rows.length() < limit && !query.isCanceled() && !Thread.currentThread().isInterrupted() && cursor.moveToNext()) {
                     String sender = cursor.getString(0);
                     String amount = rule.expenseAmount(sender, cursor.getString(1));
                     long received = cursor.getLong(2);
@@ -214,7 +231,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
                     rows.put(new JSONObject().put("amount", amount).put("sender", sender).put("time", received));
                 }
                 runOnUiThread(() -> {
-                    if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+                    if (query.isCanceled()) return;
+                    if (!SmsReminderReceiver.isEnabled(this)) {
+                        finishExpenseSms("disabled");
+                        return;
+                    }
+                    if (!SmsReminderReceiver.hasSmsPermissions(this)) {
                         finishExpenseSms("permission");
                         return;
                     }
@@ -222,11 +244,16 @@ public final class MainActivity extends Activity implements SensorEventListener 
                     smsReadRequest = 0;
                 });
             } catch (SecurityException denied) {
-                runOnUiThread(() -> finishExpenseSms("permission"));
+                runOnUiThread(() -> { if (!query.isCanceled()) finishExpenseSms("permission"); });
             } catch (JSONException | RuntimeException failed) {
-                runOnUiThread(() -> finishExpenseSms("failed"));
+                runOnUiThread(() -> { if (!query.isCanceled()) finishExpenseSms("failed"); });
             }
         });
+    }
+
+    private void finishExpenseSms(String status) {
+        sendExpenseSms(smsReadRequest, status, new JSONArray());
+        smsReadRequest = 0;
     }
 
     private void requestReminderNotifications() {
@@ -300,16 +327,28 @@ public final class MainActivity extends Activity implements SensorEventListener 
         }
 
         @JavascriptInterface public String getSmsReminderStatus() {
-            return SmsReminderReceiver.status(MainActivity.this);
+            String status = SmsReminderReceiver.status(MainActivity.this);
+            if ("off".equals(status) && hasAnySmsPermission()) {
+                return smsRevocationPending ? "revoking" : "manualRevoke";
+            }
+            return status;
         }
 
         @JavascriptInterface public void setSmsReminderEnabled(boolean enabled) {
             runOnUiThread(() -> {
-                if (!resumed) return;
+                if (enabled && (!resumed || (smsRevocationPending && hasAnySmsPermission()))) {
+                    updateSmsReminderStatus();
+                    return;
+                }
                 SmsReminderReceiver.setEnabled(MainActivity.this, enabled);
-                if (enabled) {
-                    if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, REQUEST_SMS_REMINDER);
+                if (!enabled) {
+                    pendingSmsReminders.clear();
+                    if (smsQuery != null) smsQuery.cancel();
+                    if (smsReadRequest != 0) finishExpenseSms("disabled");
+                    releaseSmsPermissionsIfOff();
+                } else {
+                    if (!SmsReminderReceiver.hasSmsPermissions(MainActivity.this)) {
+                        requestPermissions(SMS_PERMISSIONS.clone(), REQUEST_SMS_PERMISSIONS);
                     } else requestReminderNotifications();
                 }
                 updateSmsReminderStatus();
@@ -432,8 +471,16 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private void updateSensors() {
         boolean wantSky = skyEnabled && resumed && skySensor != null;
         if (wantSky != skyRegistered) {
-            if (wantSky) skyRegistered = sensors.registerListener(this, skySensor, 10000);
-            else { sensors.unregisterListener(this, skySensor); skyRegistered = false; latestSkyRotation = ""; }
+            skyHeading.reset();
+            if (wantSky) {
+                skyRegistered = sensors.registerListener(this, skySensor, 10000);
+                if (skyRegistered && gameSensor != null) sensors.registerListener(this, gameSensor, 10000);
+            } else {
+                sensors.unregisterListener(this, skySensor);
+                if (gameSensor != null) sensors.unregisterListener(this, gameSensor);
+                skyRegistered = false;
+                latestSkyRotation = "";
+            }
         }
         boolean wantGravity = enabled && resumed && gravitySensor != null;
         if (wantGravity != gravityRegistered) {
@@ -446,9 +493,11 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override public void onSensorChanged(SensorEvent event) {
         if (!ready || !resumed) return;
-        if (event.sensor == skySensor) {
+        if (event.sensor == skySensor || event.sensor == gameSensor) {
             if (!skyEnabled) return;
-            SensorManager.getRotationMatrixFromVector(skyRotation, event.values);
+            SensorManager.getRotationMatrixFromVector(sensorRotation, event.values);
+            if (!skyHeading.update(event.sensor == gameSensor, event.timestamp, sensorRotation,
+                    event.accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE, skyRotation)) return;
             // The JS draw frame pulls this latest snapshot. No queued WebView messages.
             StringBuilder data = new StringBuilder("[");
             for (int i = 0; i < 9; i++) { if (i > 0) data.append(','); data.append(Float.toString(skyRotation[i])); }
@@ -513,19 +562,20 @@ public final class MainActivity extends Activity implements SensorEventListener 
             if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) locateSky();
             else skyLocationError();
         }
-        if (code == REQUEST_SMS_REMINDER && results.length > 0
-                && results[0] == PackageManager.PERMISSION_GRANTED) requestReminderNotifications();
-        if (code == REQUEST_SMS_REMINDER || code == REQUEST_REMINDER_NOTIFICATIONS) updateSmsReminderStatus();
-        if (code == REQUEST_READ_BANK_SMS && smsReadRequest != 0) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) readLatestBankExpense();
-            else finishExpenseSms("permission");
+        if (code == REQUEST_SMS_PERMISSIONS) {
+            releaseSmsPermissionsIfOff();
+            if (SmsReminderReceiver.isEnabled(this) && SmsReminderReceiver.hasSmsPermissions(this)) {
+                requestReminderNotifications();
+            }
         }
+        if (code == REQUEST_SMS_PERMISSIONS || code == REQUEST_REMINDER_NOTIFICATIONS) updateSmsReminderStatus();
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        releaseSmsPermissionsIfOff();
         web.onResume();
         deliverSmsReminder();
         updateSmsReminderStatus();
@@ -541,6 +591,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         super.onPause();
     }
     @Override protected void onDestroy() {
+        if (smsQuery != null) smsQuery.cancel();
         smsReader.shutdownNow();
         stopSkyLocation();
         sensors.unregisterListener(this);

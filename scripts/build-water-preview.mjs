@@ -23,7 +23,7 @@ const smsPicker = `<section id="smsPicker" aria-label="最近消费" inert>
   <div class="sms-picker-heading">最近消费<span>来自短信</span></div>
   <div id="smsRows" role="group" aria-label="选择消费"></div>
 </section>`;
-const smsShortcut = `<button type="button" id="readExpenseSms" aria-label="读取最新消费短信">
+const smsShortcut = `<button type="button" id="readExpenseSms" aria-pressed="false" aria-label="读取最新消费短信">
   <svg width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
     <path d="M6.5 4h11A3.5 3.5 0 0 1 21 7.5v7a3.5 3.5 0 0 1-3.5 3.5h-7L5 21v-3.35a3.5 3.5 0 0 1-2-3.15v-7A3.5 3.5 0 0 1 6.5 4Z"/>
     <path d="M7.7 9.2h8.6m-8.6 3.6h5.6"/>

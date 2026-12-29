@@ -303,39 +303,181 @@ if (history && document.body.classList.contains('water-record-view')) {
     }
   });
 
-  // The amount visibly travels from quick entry to the classification step.
-  let amountOrigin = null;
-  document.addEventListener('click', event => {
-    if (event.target.closest('#quickExpenseContinueBtn') && document.body.classList.contains('quick-expense-mode')) {
-      amountOrigin = document.querySelector('#remainingBudget').getBoundingClientRect();
+  // Capture the outgoing surface before the editor changes mode. Copies are
+  // presentation-only and never hold live controls or duplicate element IDs.
+  const body = document.body;
+  const find = selector => document.querySelector(selector);
+  const rect = selector => find(selector).getBoundingClientRect();
+  const center = box => [box.left + box.width/2, box.top + box.height/2];
+  const duration = 520;
+  const travel = {duration,easing:morphEase};
+  let departure, overlay;
+  function clearOverlay() {
+    overlay?.remove();
+    overlay = null;
+  }
+  function snapshot(node) {
+    const box = node.getBoundingClientRect();
+    const copy = node.cloneNode(true);
+    for (const child of [copy,...copy.querySelectorAll('[id]')]) {
+      if (child.id) child.dataset.motionCopy = child.id;
+      child.removeAttribute('id');
     }
-  }, true);
-  let previousMode = document.body.dataset.mode;
-  new MutationObserver(() => {
-    const mode = document.body.dataset.mode;
+    Object.assign(copy.style,{position:'fixed',left:box.left+'px',top:box.top+'px',
+      width:box.width+'px',height:box.height+'px',margin:'0',transform:'none',
+      visibility:'visible',opacity:'1',transition:'none',display:getComputedStyle(node).display});
+    overlay.append(copy);
+    return copy;
+  }
+
+  // Clip to the grid's own footprint so the sliding rows never cross the action buttons.
+  const gridSlide = [
+    {translate:'0 0',clipPath:'inset(0% 0% 0% 0%)'},
+    {translate:'0 100%',clipPath:'inset(0% 0% 100% 0%)'}
+  ];
+  // Use the first digit as the horizontal anchor. The quick-entry line spans
+  // the whole screen, while the confirmation field also contains an edit icon.
+  function amountAnchor(node) {
+    const box = node.getBoundingClientRect();
+    if (node.tagName === 'INPUT' || !node.firstChild) return {left:box.left,top:box.top,width:0,height:box.height};
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return {left:range.getBoundingClientRect().left,top:box.top,width:0,height:box.height};
+  }
+  function captureStep(toRecord) {
+    clearOverlay();
+    clearCategoryFan();
+    departure = null;
+    if (reduce.matches || document.hidden) return;
+    const amount = find(toRecord ? '#remainingBudget' : '#expenseAmountInput');
+    const control = find(toRecord ? '#quickExpenseContinueBtn' : '#confirmExpenseBtn');
+    const button = control.getBoundingClientRect();
+    const {backgroundColor,borderColor,color} = getComputedStyle(control);
+    overlay = document.createElement('div');
+    overlay.className = 'entry-motion-copy';
+    overlay.inert = true;
+    overlay.setAttribute('aria-hidden','true');
+    body.append(overlay);
+    departure = {toRecord, button, paint:{backgroundColor,borderColor,color}, amount:amountAnchor(amount), title:rect(toRecord ? '.center-label' : '.record-amount-label'), size:parseFloat(getComputedStyle(amount).fontSize)};
+    if (toRecord) {
+      const list = body.classList.contains('sms-list-open');
+      const node = find(list ? '#smsPicker' : '.water-key-grid');
+      const panel = snapshot(node);
+      if (list) {
+        panel.querySelector('[data-motion-copy="smsRows"]').scrollTop = find('#smsRows').scrollTop;
+      } else {
+        panel.style.gap = getComputedStyle(node).gap;
+        const size = rect('.water-key-grid button').width+'px';
+        for (const key of panel.children) key.style.width = key.style.height = size;
+      }
+      motion(panel,gridSlide,{duration:245,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'});
+      for (const selector of ['#readExpenseSms','#toggleSmsList']) {
+        const key = snapshot(find(selector));
+        motion(key,[{translate:'0 0'},{translate:'0 160px'}],{duration:205,fill:'forwards'});
+      }
+    } else {
+      const wheel = snapshot(find('.record-gauge-content'));
+      motion(wheel,[{clipPath:'inset(0)'},{clipPath:'inset(0 0 100% 0)'}],
+        {duration:285,easing:morphEase,fill:'forwards'});
+      for (const field of document.querySelectorAll('.record-time-field,.record-category-field')) {
+        motion(snapshot(field),[{translate:'0 0',clipPath:'inset(0)'},{translate:'0 -30px',clipPath:'inset(100% 0 0)'}],
+          {duration:170,fill:'forwards',easing:morphEase});
+      }
+      motion(snapshot(find('#cancelExpenseBtn')),[{translate:'0 0'},{translate:'0 150px'}],{duration:180,fill:'forwards'});
+    }
+  }
+  document.addEventListener('water-leave-keypad',()=>captureStep(true));
+  document.addEventListener('water-leave-classification',()=>captureStep(false));
+
+  function moveBetween(node, from, to, ratio, paint = {}) {
+    const [x,y] = center(from), [u,v] = center(to);
+    const box = node.getBoundingClientRect();
+    const anchor = (u-box.left)+'px '+(v-box.top)+'px';
+    return motion(node,[
+      {...paint,translate:(x-u)+'px '+(y-v)+'px',scale:String(ratio),opacity:1,transformOrigin:anchor},
+      {translate:'0 0',scale:'1',opacity:1,transformOrigin:anchor}
+    ],travel);
+  }
+  function enterStep(toRecord) {
+    const source = departure;
+    departure = null;
+    if (source && source.toRecord===toRecord) {
+      const layer = overlay;
+      const target = find(toRecord ? '#expenseAmountInput' : '#remainingBudget');
+      const group = toRecord ? find('.record-amount-field') : target;
+      const ratio = source.size / parseFloat(getComputedStyle(target).fontSize);
+      const anchor = amountAnchor(target);
+      if (toRecord) {
+        // The edit pencil makes the field asymmetric. Keep the heading centered.
+        const title = find('.record-amount-label');
+        const dx = (center(source.title)[0]-source.amount.left)/ratio - (center(title.getBoundingClientRect())[0]-anchor.left);
+        motion(title,[{translate:dx+'px 0',scale:String(1/ratio)},{translate:'0 0',scale:'1'}],travel);
+      } else {
+        const title = find('.center-label');
+        moveBetween(title,source.title,title.getBoundingClientRect(),1);
+      }
+      const flight = moveBetween(group,source.amount,anchor,ratio);
+      const action = find(toRecord ? '#confirmExpenseBtn' : '#quickExpenseContinueBtn');
+      const dest = action.getBoundingClientRect();
+      moveBetween(action,source.button,dest,source.button.width/dest.width,source.paint);
+      let temporaryMark;
+      if (!toRecord) {
+        temporaryMark = find('#confirmExpenseBtn svg').cloneNode(true);
+        action.classList.add('returning-arrow');
+        action.append(temporaryMark);
+      }
+      const mark = action.querySelector('path');
+      if (mark) {
+        const morph = motion(mark,[
+          {d:'path("M 4 12 L 20 12 L 14 6 M 20 12 L 14 18")'},
+          {d:'path("M 5.5 12.6 L 9.8 16.9 L 18.8 7.6 M 18.8 7.6 L 18.8 7.6")'}
+        ],{duration:310,delay:90,easing:morphEase,direction:toRecord?'normal':'reverse',fill:'both'});
+        morph?.finished.catch(()=>{}).then(()=>{
+          if (temporaryMark) {
+            temporaryMark.remove();
+            if (!action.querySelector('svg')) action.classList.remove('returning-arrow');
+          }
+          morph.cancel();
+        });
+      }
+      awaitMotion([flight]).then(()=>{if (overlay===layer) clearOverlay();});
+    }
+    if (toRecord) {
+      for (const field of document.querySelectorAll('.record-time-field,.record-category-field')) {
+        motion(field,[{translate:'0 30px',clipPath:'inset(100% 0 0)'},{translate:'0 0',clipPath:'inset(0)'}],
+          {duration:245,delay:field.matches('.record-time-field')?220:265,easing:ease});
+      }
+      const dock = find('.record-action-dock');
+      if (source) {
+        motion(dock,[{translate:'0 6px'},{translate:'0 0'}],travel);
+        motion(find('#cancelExpenseBtn'),[{translate:'0 150px'},{translate:'0 0'}],{duration:245,delay:260});
+      } else {
+        motion(dock,[{translate:'0 120px'},{translate:'0 0'}],{duration:350,delay:100});
+      }
+      if (source) motion(find('.category-wheel-center'),
+        [{scale:'0',transformOrigin:'0 0'},{scale:'1',transformOrigin:'0 0'}],
+        {duration:150,delay:155});
+      unfoldCategories(source ? 155 : 0);
+    } else if (source) {
+      const grid = find('.water-key-grid');
+      motion(grid,gridSlide,
+        {duration:315,delay:205,direction:'reverse',easing:'cubic-bezier(.65,0,.78,.4)'});
+      for (const selector of ['#readExpenseSms','#toggleSmsList']) {
+        motion(find(selector),[{translate:'0 150px'},{translate:'0 0'}],{duration:220,delay:300});
+      }
+    }
+  }
+
+  let previousMode = body.dataset.mode;
+  new MutationObserver(()=>{
+    const mode = body.dataset.mode;
     if (mode === previousMode) return;
     previousMode = mode;
-    if (mode !== 'record') return;
-    // Mutation observers run before paint: install the first frame now, not
-    // after the new layout has already appeared for one frame.
-    {
-      const amount = document.querySelector('.record-amount-field');
-      const to = amount.getBoundingClientRect();
-      if (amountOrigin && to.width && to.height) {
-        const from = amountOrigin;
-        motion(amount, [
-          { translate: `${from.x + from.width / 2 - to.x - to.width / 2}px ${from.y + from.height / 2 - to.y - to.height / 2}px`, scale: '1.12', opacity: 1 },
-          { translate: '0 0', scale: '1', opacity: 1 }
-        ], { duration: 480 });
-      }
-      amountOrigin = null;
-      for(const field of document.querySelectorAll('.record-time-field,.record-category-field')) {
-        motion(field,[{opacity:0,translate:'0 6px'},{opacity:1,translate:'0 0'}],{duration:180,delay:240});
-      }
-      unfoldCategories();
-      motion(document.querySelector('.record-action-dock'), [{ opacity: 0, translate: '0 12px' }, { opacity: 1, translate: '0 0' }], { delay: 110 });
-    }
-  }).observe(document.body, { attributes: true, attributeFilter: ['data-mode'] });
+    if (mode === 'record') enterStep(true);
+    else if (body.classList.contains('editing-draft-amount')) enterStep(false);
+    else {departure=null;clearOverlay();}
+  }).observe(body,{attributes:true,attributeFilter:['data-mode']});
+
 }
 
 const settings = document.querySelector('#settingsPage');
@@ -442,7 +584,8 @@ if (settings) {
       section.style.scale=String(scale);
       section.style.translate=`0 ${reduce.matches?0:22*(1-p)}px`;
     });
-    maskHeadingContent(settings,settings.querySelector('.water-scroll-heading'));
+    // The heading and list travel together. Scroll/resize already update clipping.
+    if (p === 1) maskHeadingContent(settings,settings.querySelector('.water-scroll-heading'));
   };
   window.WaterMotion = {
     settingsProgress(p) {
@@ -463,7 +606,7 @@ if (settings) {
 // Each leaf rotates about the shared hub, from a folded stack to its own
 // angle. Real controls stay in place; visual copies never receive input.
 let clearCategoryFan=()=>{};
-function unfoldCategories(){
+function unfoldCategories(delay = 0){
   const wheel=document.querySelector('#purposeOptions');
   if(!wheel||document.body.dataset.mode!=='record')return;
   clearCategoryFan();
@@ -506,15 +649,15 @@ function unfoldCategories(){
       {transform:`rotate(${i===0?-24:-360/buttons.length}deg)`,opacity:0,easing:'cubic-bezier(.16,1,.3,1)'},
       {transform:'rotate(0deg)',opacity:1,offset:.85},
       {transform:'rotate(0deg)',opacity:1}
-    ],{duration:turnDuration,delay:i*(turnDuration+settleDuration),easing:'linear'}));
+    ],{duration:turnDuration,delay:delay+i*(turnDuration+settleDuration),easing:'linear'}));
   });
   wheel.append(layer);
   wheel.classList.add('category-fan-active');
   for(const node of wheel.querySelectorAll(':scope > .category-options,:scope > .category-dividers')){
-    animations.push(motion(node,[{opacity:0},{opacity:0}],{duration:totalDuration,fill:'both'}));
+    animations.push(motion(node,[{opacity:0},{opacity:0}],{duration:totalDuration+delay,fill:'both'}));
   }
   const cleanup=()=>{animations.forEach(a=>a?.cancel());layer.remove();if(clearCategoryFan===cleanup)wheel.classList.remove('category-fan-active');};
   clearCategoryFan=cleanup;
   Promise.all(animations.filter(Boolean).map(a=>a.finished.catch(()=>{}))).then(cleanup);
 }
-document.addEventListener('water-category-enter',unfoldCategories);
+document.addEventListener('water-category-enter',()=>unfoldCategories());

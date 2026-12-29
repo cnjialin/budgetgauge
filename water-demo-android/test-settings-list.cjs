@@ -15,16 +15,24 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
     if(self!==top)return;
     localStorage.setItem('water-ink','#00105c');
     let status='on';
+    window.statusReads=0;
     window.WaterSensors={
-     isAvailable:()=>false,getAppVersion:()=>'2.1.6',getSmsReminderStatus:()=>status,
+     isAvailable:()=>false,getAppVersion:()=>'2.1.6',getSmsReminderStatus:()=>{window.statusReads++;return status;},
      getSmsRule:()=>JSON.stringify({senders:['10086'],groups:[['消费','1234']]}),
      setSmsReminderEnabled:value=>{status=value?'on':'off';dispatchEvent(new Event('watersmsstatus'));},
      saveSmsRule:rule=>{window.testRule=JSON.parse(rule);return true;}
     };
    });
    await page.goto(pathToFileURL(resolve('outputs/water-demo.html')).href);
+   const menu=page.locator('#settingsPage');
+   assert(await menu.evaluate(el=>el.inert && el.getAttribute('aria-hidden')==='true' &&
+     el.getBoundingClientRect().top>=innerHeight && getComputedStyle(el).pointerEvents==='none'));
+   assert.equal(await page.locator('#quotaSummary').textContent(),'¥8,000');
+   assert.equal(await page.locator('#smsSummary').textContent(),'已开启');
+   await page.evaluate(()=>window.statusReads=0);
    await page.locator('#water').press('ArrowUp');
    await page.waitForFunction(()=>document.querySelector('#settingsPage').style.transform==='translateY(0%)');
+   assert.equal(await page.evaluate(()=>window.statusReads),0);
    const check=async(name,id)=>{
     assert(await page.locator(id).evaluate(el=>el.scrollWidth<=el.clientWidth),name+' horizontal overflow');
     if(process.env.SHOTS)await page.screenshot({path:'outputs/settings-'+name+'-'+width+'.png'});
@@ -69,6 +77,22 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
     }else await page.evaluate(()=>waterBack());
     await page.locator(id).waitFor({state:'hidden'});
    }
+   await page.evaluate(()=>waterBack());
+   await page.waitForFunction(()=>document.querySelector('#settingsPage').style.transform==='translateY(100%)');
+   await page.locator('#water').tap();
+   const frame=page.frameLocator('#recordFrame');
+   await frame.locator('#quickExpenseContinueBtn').waitFor();
+   for(const id of ['#readExpenseSms','#toggleSmsList']){
+    assert(await frame.locator(id).isHidden());
+    await frame.locator(id).evaluate(button=>button.click());
+   }
+   await frame.locator('[data-amount-key="7"]').tap();
+   assert.equal(await frame.locator('#remainingBudget').textContent(),'7');
+   await page.evaluate(()=>{WaterSensors.getSmsReminderStatus=()=>'revoking';dispatchEvent(new Event('watersmsstatus'));});
+   assert(await page.locator('#smsReminderToggle').isDisabled());
+   assert(!await page.locator('#smsReminderToggle').isChecked());
+   assert.match(await page.locator('#smsReminderStatus').textContent(),/收回短信权限/);
+   assert(await frame.locator('#readExpenseSms').isHidden());
    assert.deepEqual(errors,[]);
    console.log('PASS settings, summaries and nested controls',width);
    await page.close();

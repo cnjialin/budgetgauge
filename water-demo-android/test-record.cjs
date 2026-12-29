@@ -105,7 +105,7 @@ const api={isWaterRecordView:true,isWaterPageView:false,waterSavePending:false,c
  notifyWaterEditor(action,value){this.lastSave={action,value};},sanitizeNumber:Number};
 api.notifyWaterEditor=(action,value)=>{api.lastSave={action,value};};
 vm.createContext(api);
-for(const fn of ['getCategoryChildren','formatCategoryPathInput','selectCategoryNode','resolvePurpose','resolvePurposeList','serializeTimestamp','confirmExpense'])vm.runInContext(extract(fn),api);
+for(const fn of ['getCategoryChildren','formatCategoryPathInput','fillCategoryPrefix','selectCategoryNode','resolvePurpose','resolvePurposeList','serializeTimestamp','confirmExpense'])vm.runInContext(extract(fn),api);
 api.selectCategoryNode({label:'餐饮',children:[{label:'午餐'}]});
 api.selectCategoryNode({label:'午餐',children:[{label:'炒菜'}]});
 api.selectCategoryNode({label:'炒菜'});
